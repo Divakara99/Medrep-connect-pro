@@ -2,6 +2,14 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
+const billingPatch = await readFile(new URL('../patches/@capgo+native-purchases+8.9.6.patch', import.meta.url), 'utf8')
+assert.match(billingPatch, /Billing flow launch result:[\s\S]*?billingResult2\.getResponseCode\(\) != BillingClient\.BillingResponseCode\.OK[\s\S]*?call\.reject\(message, responseCode\)/,
+  'an immediate Play Billing launch failure rejects the purchase promise instead of leaving the UI spinning')
+assert.match(billingPatch, /catch \(RuntimeException e\)[\s\S]*?call\.reject\(message, "BILLING_OPERATION_FAILED"\)/,
+  'native billing runtime failures are returned to the app')
+assert.match(billingPatch, /Google Play checkout could not open[\s\S]*?call\.reject\(message, "BILLING_FLOW_FAILED"\)/,
+  'exceptions while launching Play UI reject the pending purchase')
+
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'
 
