@@ -1,0 +1,55 @@
+diff --git a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
+index 49189fb..7ce58a9 100644
+--- a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
++++ b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
+@@ -276,6 +276,10 @@ public class NativePurchasesPlugin extends Plugin {
+             } catch (RuntimeException e) {
+                 NativePurchasesLog.e(TAG, "Failed to initialize billing client: " + e.getMessage());
+                 closeBillingClient();
++                if (call != null) {
++                    String message = e.getMessage() != null ? e.getMessage() : "Billing operation failed";
++                    call.reject(message, "BILLING_OPERATION_FAILED");
++                }
+             } catch (Exception e) {
+                 NativePurchasesLog.e(TAG, "Billing task failed: " + e.getMessage());
+                 closeBillingClient();
+@@ -877,14 +881,32 @@ public class NativePurchasesPlugin extends Plugin {
+                             billingFlowBuilder.setObfuscatedAccountId(accountIdentifier);
+                         }
+                         BillingFlowParams billingFlowParams = billingFlowBuilder.build();
+-                        // Launch the billing flow
++                        // Launch the billing flow and settle the Capacitor call if
++                        // Play refuses to start it. The upstream plugin only logged
++                        // non-OK results, leaving the JS purchase promise pending.
+                         NativePurchasesLog.d(TAG, "Launching billing flow");
+-                        BillingResult billingResult2 = billingClient.launchBillingFlow(getActivity(), billingFlowParams);
+-                        NativePurchasesLog.d(
+-                            TAG,
+-                            "Billing flow launch result: " + billingResult2.getResponseCode() + " - " + billingResult2.getDebugMessage()
+-                        );
+-                        NativePurchasesLog.i(NativePurchasesPlugin.TAG, "onProductDetailsResponse2" + billingResult2);
++                        try {
++                            BillingResult billingResult2 = billingClient.launchBillingFlow(getActivity(), billingFlowParams);
++                            NativePurchasesLog.d(
++                                TAG,
++                                "Billing flow launch result: " + billingResult2.getResponseCode() + " - " + billingResult2.getDebugMessage()
++                            );
++                            NativePurchasesLog.i(NativePurchasesPlugin.TAG, "onProductDetailsResponse2" + billingResult2);
++                            if (billingResult2.getResponseCode() != BillingClient.BillingResponseCode.OK) {
++                                String responseCode = billingResponseCodeName(billingResult2.getResponseCode());
++                                String message = "Google Play checkout could not open: " + responseCode +
++                                    " (" + billingResult2.getResponseCode() + "): " + billingResult2.getDebugMessage();
++                                NativePurchasesLog.e(TAG, message);
++                                closeBillingClient();
++                                call.reject(message, responseCode);
++                            }
++                        } catch (RuntimeException e) {
++                            closeBillingClient();
++                            String message = "Google Play checkout could not open: " +
++                                (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
++                            NativePurchasesLog.e(TAG, message);
++                            call.reject(message, "BILLING_FLOW_FAILED");
++                        }
+                     }
+                 }
+             );

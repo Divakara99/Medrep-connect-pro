@@ -1,3 +1,4 @@
+Google Play checkout now reports errors if it cannot open the payment sheet.
 Added a one-tap refresh button for job seekers, administrators, and vacancy teams.
 Improved sign-in session persistence when reopening the app.
-Vacancy details now show a manager email only when one was provided; the admin email is not used as a fallback.
+Vacancy details show the hiring manager’s email only when provided; the admin email is not a fallback.
