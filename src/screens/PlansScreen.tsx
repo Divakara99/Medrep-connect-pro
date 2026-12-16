@@ -291,12 +291,13 @@ export function PlansScreen({
   useEffect(() => {
     if (!inApp || !processing) return
     const timer = window.setTimeout(() => {
+      const message = 'Google Play did not return a checkout result. Check Play order history before retrying.'
+      // Recover the checkout UI immediately; diagnostic retrieval is best-effort
+      // and must never keep the spinner locked if the native bridge is stalled.
+      setProcessing(false)
+      setError(message)
       void getPlayBillingDiagnostic().then((diagnostic) => {
-        setProcessing(false)
-        setError([
-          'Google Play did not return a checkout result. Check Play order history before retrying.',
-          diagnostic ? `Billing diagnostic: ${diagnostic}` : null,
-        ].filter(Boolean).join(' '))
+        if (diagnostic) setError(`${message} Billing diagnostic: ${diagnostic}`)
       })
     }, 180_000)
     return () => window.clearTimeout(timer)

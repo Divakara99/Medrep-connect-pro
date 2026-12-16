@@ -25,6 +25,10 @@ assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagn
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
 assert.match(plansScreenSource, /Billing diagnostic: \$\{diagnostic\}/,
   'the checkout timeout displays the native billing stage on screen')
+const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
+assert.ok(timeoutBody, 'the Android checkout timeout is present')
+assert.ok(timeoutBody.indexOf('setProcessing(false)') < timeoutBody.indexOf('getPlayBillingDiagnostic()'),
+  'checkout recovery is not blocked by a stalled diagnostic bridge call')
 
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'
