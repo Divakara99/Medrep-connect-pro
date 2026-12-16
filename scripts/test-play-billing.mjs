@@ -9,6 +9,12 @@ assert.match(billingPatch, /catch \(RuntimeException e\)[\s\S]*?call\.reject\(me
   'native billing runtime failures are returned to the app')
 assert.match(billingPatch, /Google Play checkout could not open[\s\S]*?call\.reject\(message, "BILLING_FLOW_FAILED"\)/,
   'exceptions while launching Play UI reject the pending purchase')
+assert.match(billingPatch, /activity\.runOnUiThread\(\(\) -> \{[\s\S]*?billingClient\.launchBillingFlow\(activity, billingFlowParams\)/,
+  'Play Billing UI is launched on the Android activity thread')
+assert.match(billingPatch, /Google Play could not load this product:[\s\S]*?call\.reject\(message, responseCode\)/,
+  'product-query errors are surfaced instead of leaving checkout pending')
+assert.match(billingPatch, /Google Play checkout could not prepare the purchase:[\s\S]*?call\.reject\(message, "BILLING_PRODUCT_DETAILS_FAILED"\)/,
+  'native errors while preparing product details reject the purchase')
 
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'
