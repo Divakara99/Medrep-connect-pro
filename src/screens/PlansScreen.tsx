@@ -17,7 +17,7 @@ import { isAndroidApp } from '../data/platform'
 import { TermsPage } from './TermsPage'
 import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
-import { buyPlanWithGooglePlay, loadPlayPrices, restorePlayPurchases } from '../data/playBilling'
+import { buyPlanWithGooglePlay, getPlayBillingDiagnostic, loadPlayPrices, restorePlayPurchases } from '../data/playBilling'
 
 
 /** One labelled line inside a receipt. */
@@ -285,14 +285,19 @@ export function PlansScreen({
     }
   }
 
-  // Google Play can leave the purchase promise hanging (system UI dismissed, no
-  // network). Never let that lock the sheet: after three minutes the buttons
-  // come back and the sheet says what to do.
+  // Google Play can leave the purchase promise pending when the native flow
+  // stalls. Let the user recover the sheet and show the last native billing
+  // stage, so troubleshooting never requires a computer or bug report.
   useEffect(() => {
     if (!inApp || !processing) return
     const timer = window.setTimeout(() => {
-      setProcessing(false)
-      setError('Google Play has not answered yet. If you completed the payment, reopen Plans — the purchase is restored automatically, and nothing was charged twice.')
+      void getPlayBillingDiagnostic().then((diagnostic) => {
+        setProcessing(false)
+        setError([
+          'Google Play did not return a checkout result. Check Play order history before retrying.',
+          diagnostic ? `Billing diagnostic: ${diagnostic}` : null,
+        ].filter(Boolean).join(' '))
+      })
     }, 180_000)
     return () => window.clearTimeout(timer)
   }, [inApp, processing])

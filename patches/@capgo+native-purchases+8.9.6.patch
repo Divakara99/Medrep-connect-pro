@@ -1,5 +1,5 @@
 diff --git a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
-index 49189fb..0e63941 100644
+index 49189fb..771888b 100644
 --- a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
 +++ b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
 @@ -1,5 +1,6 @@
@@ -9,7 +9,20 @@ index 49189fb..0e63941 100644
  import android.content.pm.PackageInfo;
  import android.content.pm.PackageManager;
  import android.os.Build;
-@@ -276,6 +277,10 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -56,6 +57,12 @@ public class NativePurchasesPlugin extends Plugin {
+     });
+     private BillingClient billingClient;
+     private volatile boolean autoFinishTransactions = true;
++    private volatile String lastBillingDiagnostic = "No Google Play checkout has been attempted in this app session.";
++
++    private void setBillingDiagnostic(String stage) {
++        lastBillingDiagnostic = stage;
++        NativePurchasesLog.i(TAG, "Checkout diagnostic: " + stage);
++    }
+ 
+     @PluginMethod
+     public void configure(PluginCall call) {
+@@ -276,6 +283,10 @@ public class NativePurchasesPlugin extends Plugin {
              } catch (RuntimeException e) {
                  NativePurchasesLog.e(TAG, "Failed to initialize billing client: " + e.getMessage());
                  closeBillingClient();
@@ -20,7 +33,24 @@ index 49189fb..0e63941 100644
              } catch (Exception e) {
                  NativePurchasesLog.e(TAG, "Billing task failed: " + e.getMessage());
                  closeBillingClient();
-@@ -590,16 +595,19 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -386,6 +397,7 @@ public class NativePurchasesPlugin extends Plugin {
+         NativePurchasesLog.d(TAG, "Is acknowledged: " + purchase.isAcknowledged());
+ 
+         if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) {
++            setBillingDiagnostic("Play confirmed a purchase; the app is starting server verification.");
+             NativePurchasesLog.d(TAG, "Purchase state is PURCHASED");
+             boolean isConsumable = purchaseCall != null && purchaseCall.getBoolean("isConsumable", false);
+             boolean autoAcknowledge = purchaseCall != null ? purchaseCall.getBoolean("autoAcknowledgePurchases", true) : true;
+@@ -583,6 +595,8 @@ public class NativePurchasesPlugin extends Plugin {
+                     new PurchasesUpdatedListener() {
+                         @Override
+                         public void onPurchasesUpdated(@NonNull BillingResult billingResult, List<Purchase> purchases) {
++                            setBillingDiagnostic("Play purchase callback received (response " + billingResult.getResponseCode() +
++                                ", purchases " + (purchases == null ? 0 : purchases.size()) + ").");
+                             NativePurchasesLog.d(TAG, "onPurchasesUpdated() called");
+                             NativePurchasesLog.d(
+                                 TAG,
+@@ -590,16 +604,19 @@ public class NativePurchasesPlugin extends Plugin {
                              );
                              NativePurchasesLog.d(TAG, "Purchases count: " + (purchases != null ? purchases.size() : 0));
                              NativePurchasesLog.i(NativePurchasesPlugin.TAG, "onPurchasesUpdated" + billingResult);
@@ -44,7 +74,35 @@ index 49189fb..0e63941 100644
                                      );
                                  }
                              }
-@@ -790,101 +798,151 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -711,9 +728,17 @@ public class NativePurchasesPlugin extends Plugin {
+         }
+     }
+ 
++    @PluginMethod
++    public void getBillingDiagnostic(PluginCall call) {
++        JSObject result = new JSObject();
++        result.put("stage", lastBillingDiagnostic);
++        call.resolve(result);
++    }
++
+     @PluginMethod
+     public void purchaseProduct(PluginCall call) {
+         NativePurchasesLog.d(TAG, "purchaseProduct() called");
++        setBillingDiagnostic("Purchase request received by native billing plugin.");
+         String productIdentifier = call.getString("productIdentifier");
+         String planIdentifier = call.getString("planIdentifier");
+         String offerToken = call.getString("offerToken");
+@@ -780,7 +805,9 @@ public class NativePurchasesPlugin extends Plugin {
+         );
+         QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder().setProductList(productList).build();
+         NativePurchasesLog.d(TAG, "Initializing billing client for purchase");
++        setBillingDiagnostic("Connecting to Google Play Billing.");
+         withBillingClient(call, () -> {
++            setBillingDiagnostic("Billing connected; requesting product details.");
+             NativePurchasesLog.d(TAG, "Querying product details for purchase");
+             billingClient.queryProductDetailsAsync(
+                 params,
+@@ -790,101 +817,157 @@ public class NativePurchasesPlugin extends Plugin {
                          @NonNull BillingResult billingResult,
                          @NonNull QueryProductDetailsResult queryProductDetailsResult
                      ) {
@@ -55,17 +113,7 @@ index 49189fb..0e63941 100644
 -                            "Query result: " + billingResult.getResponseCode() + " - " + billingResult.getDebugMessage()
 -                        );
 -                        NativePurchasesLog.d(TAG, "Product details count: " + productDetailsList.size());
-+                        try {
-+                            List<ProductDetails> productDetailsList = queryProductDetailsResult == null
-+                                ? null
-+                                : queryProductDetailsResult.getProductDetailsList();
-+                            NativePurchasesLog.d(TAG, "onProductDetailsResponse() called for purchase");
-+                            NativePurchasesLog.d(
-+                                TAG,
-+                                "Query result: " + billingResult.getResponseCode() + " - " + billingResult.getDebugMessage()
-+                            );
-+                            NativePurchasesLog.d(TAG, "Product details count: " + (productDetailsList == null ? 0 : productDetailsList.size()));
- 
+-
 -                        if (productDetailsList.isEmpty()) {
 -                            NativePurchasesLog.d(TAG, "No products found");
 -                            closeBillingClient();
@@ -113,6 +161,19 @@ index 49189fb..0e63941 100644
 -                                    for (ProductDetails.OneTimePurchaseOfferDetails offerDetails : oneTimeOffers) {
 -                                        if (offerToken.equals(offerDetails.getOfferToken())) {
 -                                            selectedOffer = offerDetails;
++                        try {
++                            List<ProductDetails> productDetailsList = queryProductDetailsResult == null
++                                ? null
++                                : queryProductDetailsResult.getProductDetailsList();
++                            NativePurchasesLog.d(TAG, "onProductDetailsResponse() called for purchase");
++                            NativePurchasesLog.d(
++                                TAG,
++                                "Query result: " + billingResult.getResponseCode() + " - " + billingResult.getDebugMessage()
++                            );
++                            NativePurchasesLog.d(TAG, "Product details count: " + (productDetailsList == null ? 0 : productDetailsList.size()));
++                            setBillingDiagnostic("Product query responded with code " + billingResult.getResponseCode() +
++                                " and " + (productDetailsList == null ? 0 : productDetailsList.size()) + " product(s).");
++
 +                            if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
 +                                String responseCode = billingResponseCodeName(billingResult.getResponseCode());
 +                                String message = "Google Play could not load this product: " + responseCode +
@@ -219,6 +280,7 @@ index 49189fb..0e63941 100644
 +                                call.reject("Google Play checkout cannot open because the app screen is no longer active", "BILLING_ACTIVITY_UNAVAILABLE");
 +                                return;
 +                            }
++                            setBillingDiagnostic("Product is ready; scheduling checkout on the Android UI thread.");
 +                            NativePurchasesLog.d(TAG, "Dispatching billing flow to the app UI thread");
 +                            activity.runOnUiThread(() -> {
 +                                try {
@@ -227,7 +289,10 @@ index 49189fb..0e63941 100644
 +                                        call.reject("Google Play checkout cannot open because the app screen is no longer active", "BILLING_ACTIVITY_UNAVAILABLE");
 +                                        return;
 +                                    }
++                                    setBillingDiagnostic("Calling Google Play launchBillingFlow on the Android UI thread.");
 +                                    BillingResult billingResult2 = billingClient.launchBillingFlow(activity, billingFlowParams);
++                                    setBillingDiagnostic("launchBillingFlow returned response " + billingResult2.getResponseCode() +
++                                        " (" + billingResponseCodeName(billingResult2.getResponseCode()) + ").");
                                      NativePurchasesLog.d(
                                          TAG,
 -                                        "Set default one-time offer token: " +

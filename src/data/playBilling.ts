@@ -57,6 +57,22 @@ export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>
   return prices
 }
 
+/** Read the native billing stage for on-screen troubleshooting after a timeout. */
+export async function getPlayBillingDiagnostic(): Promise<string | null> {
+  const NativePurchases = await loadPlugin()
+  if (!NativePurchases) return null
+  try {
+    const plugin = NativePurchases as NativePurchasesPlugin & {
+      getBillingDiagnostic?: () => Promise<{ stage?: string }>
+    }
+    if (typeof plugin.getBillingDiagnostic !== 'function') return null
+    const result = await plugin.getBillingDiagnostic()
+    return typeof result?.stage === 'string' ? result.stage : null
+  } catch {
+    return null
+  }
+}
+
 export type PlayPurchaseOutcome =
   | { ok: true; expiresAt?: string }
   | { ok: false; error: string; pending?: boolean }

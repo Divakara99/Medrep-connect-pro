@@ -15,6 +15,16 @@ assert.match(billingPatch, /Google Play could not load this product:[\s\S]*?call
   'product-query errors are surfaced instead of leaving checkout pending')
 assert.match(billingPatch, /Google Play checkout could not prepare the purchase:[\s\S]*?call\.reject\(message, "BILLING_PRODUCT_DETAILS_FAILED"\)/,
   'native errors while preparing product details reject the purchase')
+assert.match(billingPatch, /getBillingDiagnostic[\s\S]*?lastBillingDiagnostic/,
+  'native billing stage is available to the app for troubleshooting')
+assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*?launchBillingFlow returned response/,
+  'native diagnostics identify the product query and launch stages')
+const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
+assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
+  'the app safely reads the native billing diagnostic')
+const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
+assert.match(plansScreenSource, /Billing diagnostic: \$\{diagnostic\}/,
+  'the checkout timeout displays the native billing stage on screen')
 
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'
