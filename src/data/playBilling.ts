@@ -134,10 +134,9 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
   }
   try {
     const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
-    const supported = await NativePurchases.isBillingSupported()
-    if (!supported.isBillingSupported) {
-      return { ok: false, error: 'Google Play Billing is not available on this device.' }
-    }
+    // purchaseProduct performs its own BillingClient connection and reports
+    // concrete setup failures. Avoid the separate isBillingSupported preflight:
+    // it opens a second client and can hang before the real purchase path starts.
     const transaction = await NativePurchases.purchaseProduct({
       productIdentifier: plan.playProductId,
       productType: PURCHASE_TYPE.INAPP,

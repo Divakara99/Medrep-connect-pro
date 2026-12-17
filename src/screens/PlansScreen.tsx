@@ -296,7 +296,7 @@ export function PlansScreen({
     setVerificationPending(false)
     nativeBillingStageRef.current = null
     checkoutTimedOutRef.current = false
-    setBillingStage('App is requesting Google Play Billing availability.')
+    setBillingStage('App is starting the native Google Play purchase flow.')
     setBillingStageIsNative(false)
     clearBillingListener()
     try {

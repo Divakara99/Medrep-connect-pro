@@ -28,6 +28,11 @@ assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagn
   'the app safely reads the native billing diagnostic')
 assert.match(playBillingSource, /listenForPlayBillingDiagnostic[\s\S]*?addListener\('billingDiagnostic'/,
   'the app subscribes to native stages before launching checkout')
+const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
+assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
+  'the purchase flow invokes the native purchase method')
+assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
+  'checkout skips the extra BillingClient preflight that stalled before the purchase request')
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
 assert.match(plansScreenSource, /Native billing stage: /,
   'live native billing stages are displayed in the checkout UI')
