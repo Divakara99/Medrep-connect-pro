@@ -70,6 +70,7 @@ export function PlansScreen({
   const [billingStageIsNative, setBillingStageIsNative] = useState(false)
   const nativeBillingStageRef = useRef<string | null>(null)
   const checkoutTimedOutRef = useRef(false)
+  const playCheckoutActiveRef = useRef(false)
   const removeBillingListenerRef = useRef<(() => void) | null>(null)
   const [success, setSuccess] = useState(false)
   const [confirmedUntil, setConfirmedUntil] = useState<string | null>(null)
@@ -103,6 +104,7 @@ export function PlansScreen({
   }
 
   useEffect(() => () => {
+    playCheckoutActiveRef.current = false
     removeBillingListenerRef.current?.()
   }, [])
 
@@ -188,11 +190,13 @@ export function PlansScreen({
       setCloseAsk(true)
       return
     }
+    playCheckoutActiveRef.current = false
     clearBillingListener()
     setShowCheckout(false)
   }
 
   function forceClose() {
+    playCheckoutActiveRef.current = false
     clearBillingListener()
     setCloseAsk(false)
     setProcessing(false)
@@ -200,6 +204,7 @@ export function PlansScreen({
   }
 
   function openCheckout(plan: Plan) {
+    playCheckoutActiveRef.current = false
     clearBillingListener()
     nativeBillingStageRef.current = null
     checkoutTimedOutRef.current = false
@@ -298,9 +303,16 @@ export function PlansScreen({
     checkoutTimedOutRef.current = false
     setBillingStage('App is starting the native Google Play purchase flow.')
     setBillingStageIsNative(false)
+    playCheckoutActiveRef.current = true
     clearBillingListener()
     try {
-      removeBillingListenerRef.current = await listenForPlayBillingDiagnostic(recordNativeBillingStage)
+      // Listener setup is best-effort and must never block the purchase call.
+      // A stalled addListener bridge previously kept checkout at this stage.
+      void listenForPlayBillingDiagnostic(recordNativeBillingStage).then((removeListener) => {
+        if (playCheckoutActiveRef.current) removeBillingListenerRef.current = removeListener
+        else removeListener()
+      })
+      setBillingStage('App is calling the native Google Play purchase method.')
       const outcome = await buyPlanWithGooglePlay(selected, user.id)
       if (!outcome.ok) {
         if (outcome.pending) setVerificationPending(true)
@@ -318,6 +330,7 @@ export function PlansScreen({
     } catch (playError) {
       setError(playError instanceof Error ? playError.message : 'Google Play purchase failed.')
     } finally {
+      playCheckoutActiveRef.current = false
       clearBillingListener()
       setProcessing(false)
     }

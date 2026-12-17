@@ -36,6 +36,12 @@ assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
 assert.match(plansScreenSource, /Native billing stage: /,
   'live native billing stages are displayed in the checkout UI')
+assert.match(plansScreenSource, /void listenForPlayBillingDiagnostic[\s\S]*?buyPlanWithGooglePlay/,
+  'diagnostic listener setup runs without blocking the purchase call')
+assert.ok(!plansScreenSource.includes('await listenForPlayBillingDiagnostic'),
+  'a stalled event-listener registration cannot prevent checkout from starting')
+assert.match(plansScreenSource, /App is calling the native Google Play purchase method/,
+  'the app distinguishes the native purchase invocation from listener setup')
 assert.match(plansScreenSource, /no native status reached the app/,
   'the timeout distinguishes a missing native callback from a known billing stage')
 const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
