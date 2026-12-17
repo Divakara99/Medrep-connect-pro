@@ -17,14 +17,22 @@ assert.match(billingPatch, /Google Play checkout could not prepare the purchase:
   'native errors while preparing product details reject the purchase')
 assert.match(billingPatch, /getBillingDiagnostic[\s\S]*?lastBillingDiagnostic/,
   'native billing stage is available to the app for troubleshooting')
+assert.match(billingPatch, /notifyListeners\("billingDiagnostic"/,
+  'native billing stages are streamed to the app before checkout resolves')
+assert.match(billingPatch, /Checking Google Play Billing availability[\s\S]*?Google Play Billing availability check succeeded/,
+  'native diagnostics include the initial BillingClient availability check')
 assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*?launchBillingFlow returned response/,
   'native diagnostics identify the product query and launch stages')
 const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
 assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
   'the app safely reads the native billing diagnostic')
+assert.match(playBillingSource, /listenForPlayBillingDiagnostic[\s\S]*?addListener\('billingDiagnostic'/,
+  'the app subscribes to native stages before launching checkout')
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
-assert.match(plansScreenSource, /Billing diagnostic: \$\{diagnostic\}/,
-  'the checkout timeout displays the native billing stage on screen')
+assert.match(plansScreenSource, /Native billing stage: /,
+  'live native billing stages are displayed in the checkout UI')
+assert.match(plansScreenSource, /no native status reached the app/,
+  'the timeout distinguishes a missing native callback from a known billing stage')
 const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
 assert.ok(timeoutBody, 'the Android checkout timeout is present')
 assert.ok(timeoutBody.indexOf('setProcessing(false)') < timeoutBody.indexOf('getPlayBillingDiagnostic()'),

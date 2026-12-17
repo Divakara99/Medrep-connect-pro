@@ -1,3 +1,4 @@
+Checkout now streams native billing diagnostics to the screen, including the status reached before a timeout.
 Checkout timeout now recovers immediately and shows native billing diagnostics when available.
 Google Play checkout now launches on the Android UI thread and reports setup or product errors.
 Google Play checkout now reports errors if it cannot open the payment sheet.
