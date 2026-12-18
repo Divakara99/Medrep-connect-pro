@@ -19,29 +19,30 @@ import type { Plan } from './plans'
  *   3. The app refreshes the server subscription. A success toast in the app
  *      never activates anything by itself.
  *
- * The native proxy is registered synchronously to avoid a lazy WebView chunk
- * hanging before the plugin can be called. Android-only functions are still
+ * The native proxy is registered synchronously and never returned through a
+ * Promise: Capacitor's Proxy intercepts `then`, so Promise assimilation can
+ * hang before any billing method is dispatched. Android-only functions remain
  * gated by isAndroidApp(); the website never invokes billing methods.
  * `autoFinishTransactions` is disabled in capacitor.config.ts, so nothing is
  * acknowledged before the server has verified the token.
  */
 
-// Register the Capacitor proxy synchronously instead of importing the plugin
-// through a lazy JS chunk. On-device diagnostics showed that this dynamic
-// import never resolved in the Android WebView, so checkout never reached the
-// native purchase method. The type-only package import does not create a chunk.
+// Register the Capacitor proxy synchronously. It is a JavaScript Proxy whose
+// property trap also intercepts `then`; returning it from an async function or
+// Promise callback triggers thenable assimilation and can leave that promise
+// pending forever. Keep loadPlugin() synchronous and never await its result.
 type NativePurchasesPlugin = NativePurchasesApi
 const NativePurchases = registerPlugin<NativePurchasesPlugin>('NativePurchases')
 const IN_APP_PRODUCT_TYPE = 'inapp' as PurchaseType
 
-async function loadPlugin(): Promise<NativePurchasesPlugin | null> {
+function loadPlugin(): NativePurchasesPlugin | null {
   return isAndroidApp() ? NativePurchases : null
 }
 
 /** Localised Play prices for the plans that have a Play product, keyed by plan id. */
 export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>> {
   const prices = new Map<string, string>()
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return prices
   const withProducts = plans.filter((plan) => plan.playProductId)
   if (withProducts.length === 0) return prices
@@ -62,7 +63,7 @@ export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>
 
 /** Read the native billing stage for on-screen troubleshooting after a timeout. */
 export async function getPlayBillingDiagnostic(): Promise<string | null> {
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return null
   try {
     const plugin = NativePurchases as NativePurchasesPlugin & {
@@ -85,7 +86,7 @@ export async function diagnosePlayBillingProduct(productIdentifier: string, time
   let timer: ReturnType<typeof setTimeout> | undefined
   let stage = 'checking the native purchases plugin bridge'
   const diagnostic = (async () => {
-    const NativePurchases = await loadPlugin()
+    const NativePurchases = loadPlugin()
     if (!NativePurchases) return 'The native purchases plugin is unavailable in this app.'
 
     stage = 'calling the native plugin version method'
@@ -127,12 +128,13 @@ export async function diagnosePlayBillingProduct(productIdentifier: string, time
  */
 export async function probePlayBillingBridge(timeoutMs = 8_000): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  const NativePurchases = loadPlugin()
   const pluginVersion = await Promise.race([
-    loadPlugin().then(async (NativePurchases) => {
-      if (!NativePurchases) return null
-      const result = await NativePurchases.getPluginVersion()
-      return typeof result?.version === 'string' && result.version ? result.version : null
-    }).catch(() => null),
+    NativePurchases
+      ? NativePurchases.getPluginVersion()
+        .then((result) => typeof result?.version === 'string' && result.version ? result.version : null)
+        .catch(() => null)
+      : Promise.resolve(null),
     new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), timeoutMs)
     }),
@@ -175,7 +177,7 @@ async function invokeVerify(body: Record<string, unknown>): Promise<Record<strin
  * so the same pass can be bought again (renewal) later.
  */
 export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string): Promise<PlayPurchaseOutcome> {
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return { ok: false, error: 'Google Play Billing is available in the Android app only.' }
   if (!plan.playProductId) {
     return { ok: false, error: 'This plan is not available on Google Play yet. Please try another plan or contact support.' }
@@ -221,7 +223,7 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
  * from Play by design, so this only finds un-consumed ones.
  */
 export async function restorePlayPurchases(plans: Plan[]): Promise<{ restored: number }> {
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return { restored: 0 }
   try {
     const { purchases } = await NativePurchases.getPurchases({ productType: IN_APP_PRODUCT_TYPE })

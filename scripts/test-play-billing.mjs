@@ -27,9 +27,13 @@ assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*
   'native diagnostics identify the product query and launch stages')
 const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
 assert.match(playBillingSource, /registerPlugin<NativePurchasesPlugin>\('NativePurchases'\)/,
-  'the Android billing proxy is registered synchronously instead of waiting for a lazy module chunk')
+  'the Android billing proxy is registered synchronously')
 assert.ok(!playBillingSource.includes("import('@capgo/native-purchases')"),
-  'billing methods do not depend on the lazy native-purchases module import that timed out on device')
+  'billing methods do not depend on a lazy native-purchases module import')
+assert.match(playBillingSource, /function loadPlugin\(\): NativePurchasesPlugin \| null/,
+  'the Capacitor plugin proxy is returned synchronously, not through a Promise')
+assert.ok(!playBillingSource.includes('await loadPlugin()') && !playBillingSource.includes('loadPlugin().then'),
+  'callers do not trigger Promise assimilation of the plugin proxy’s then property')
 assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
   'the app safely reads the native billing diagnostic')
 assert.match(playBillingSource, /probePlayBillingBridge[\s\S]*?Promise\.race[\s\S]*?No purchase was started/,
