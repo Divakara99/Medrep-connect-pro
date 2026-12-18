@@ -17,9 +17,10 @@ import { isAndroidApp } from '../data/platform'
 import { TermsPage } from './TermsPage'
 import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
-import { buyPlanWithGooglePlay, getPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
+import { buyPlanWithGooglePlay, diagnosePlayBillingProduct, getPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
 
 const PLAY_CHECKOUT_TIMEOUT_MESSAGE = 'Google Play did not return a checkout result. Check Play order history before retrying.'
+const NO_NATIVE_BILLING_DIAGNOSTIC = 'No Google Play checkout has been attempted in this app session.'
 
 /** One labelled line inside a receipt. */
 function ReceiptField({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
@@ -68,8 +69,9 @@ export function PlansScreen({
   const [error, setError] = useState<string | null>(null)
   const [billingStage, setBillingStage] = useState<string | null>(null)
   const [billingStageIsNative, setBillingStageIsNative] = useState(false)
+  const [playDiagnostic, setPlayDiagnostic] = useState<string | null>(null)
+  const [checkingPlayDiagnostic, setCheckingPlayDiagnostic] = useState(false)
   const nativeBillingStageRef = useRef<string | null>(null)
-  const bridgeBaselineRef = useRef<string | null>(null)
   const checkoutTimedOutRef = useRef(false)
   const playCheckoutActiveRef = useRef(false)
   const [success, setSuccess] = useState(false)
@@ -198,7 +200,6 @@ export function PlansScreen({
   function openCheckout(plan: Plan) {
     playCheckoutActiveRef.current = false
     nativeBillingStageRef.current = null
-    bridgeBaselineRef.current = null
     checkoutTimedOutRef.current = false
     setBillingStage(null)
     setBillingStageIsNative(false)
@@ -207,6 +208,8 @@ export function PlansScreen({
     setSelectedId(plan.id)
     checkoutPlanId.current = plan.id
     setError(null)
+    setPlayDiagnostic(null)
+    setCheckingPlayDiagnostic(false)
     setSuccess(false)
     setConfirmedUntil(null)
     setVerificationPending(false)
@@ -286,32 +289,44 @@ export function PlansScreen({
     }
   }
 
+  /** Read-only Play setup check. This never calls purchaseProduct. */
+  async function runPlayDiagnostic() {
+    if (!selected.playProductId || checkingPlayDiagnostic || processing) return
+    setCheckingPlayDiagnostic(true)
+    setPlayDiagnostic(null)
+    try {
+      setPlayDiagnostic(await diagnosePlayBillingProduct(selected.playProductId))
+    } catch (cause) {
+      setPlayDiagnostic(cause instanceof Error ? cause.message : 'The read-only Google Play check failed. No purchase was started.')
+    } finally {
+      setCheckingPlayDiagnostic(false)
+    }
+  }
+
   /** Google Play purchase (Android app only), verified server-side. */
   async function startPlayCheckout() {
     setProcessing(true)
     setError(null)
     setVerificationPending(false)
     nativeBillingStageRef.current = null
-    bridgeBaselineRef.current = null
     checkoutTimedOutRef.current = false
     setBillingStage('App is starting the native Google Play purchase flow.')
     setBillingStageIsNative(false)
     playCheckoutActiveRef.current = true
     try {
       setBillingStage('Checking the native Google Play bridge. No purchase has started.')
-      const bridgeBaseline = await probePlayBillingBridge()
-      bridgeBaselineRef.current = bridgeBaseline
-      setBillingStage('Native Google Play bridge responded; starting checkout.')
+      const pluginVersion = await probePlayBillingBridge()
+      setBillingStage(`Native purchases plugin ${pluginVersion} responded; starting checkout.`)
 
       // Do not make a separate addListener bridge call before purchaseProduct.
       // Read the native stage once after starting checkout instead.
       setBillingStage('App is calling the native Google Play purchase method.')
-      // Read back once after invocation. The baseline comparison avoids
-      // showing a stale stage from an earlier try if the native call stalls.
+      // Read back once after invocation. Ignore the plugin's initial sentinel
+      // so it cannot be mistaken for progress from this checkout.
       window.setTimeout(() => {
         if (!playCheckoutActiveRef.current || nativeBillingStageRef.current) return
         void getPlayBillingDiagnostic().then((diagnostic) => {
-          if (playCheckoutActiveRef.current && diagnostic && diagnostic !== bridgeBaseline) {
+          if (playCheckoutActiveRef.current && diagnostic && diagnostic !== NO_NATIVE_BILLING_DIAGNOSTIC) {
             recordNativeBillingStage(diagnostic)
           }
         })
@@ -350,7 +365,7 @@ export function PlansScreen({
         ? `${PLAY_CHECKOUT_TIMEOUT_MESSAGE} Billing diagnostic: ${nativeStage}`
         : `${PLAY_CHECKOUT_TIMEOUT_MESSAGE} Billing diagnostic: no native status reached the app.`)
       void getPlayBillingDiagnostic().then((diagnostic) => {
-        if (diagnostic && diagnostic !== bridgeBaselineRef.current) recordNativeBillingStage(diagnostic)
+        if (diagnostic && diagnostic !== NO_NATIVE_BILLING_DIAGNOSTIC) recordNativeBillingStage(diagnostic)
       })
     }, 180_000)
     return () => window.clearTimeout(timer)
@@ -682,7 +697,15 @@ export function PlansScreen({
 
             {inApp && !verificationPending && (
               <>
-                <Button className="w-full" onClick={() => { void startPlayCheckout() }} disabled={processing}>
+                <Button variant="secondary" className="w-full" onClick={() => { void runPlayDiagnostic() }} disabled={processing || checkingPlayDiagnostic}>
+                  {checkingPlayDiagnostic ? 'Checking Google Play setup…' : 'Check Google Play setup — no purchase'}
+                </Button>
+                {playDiagnostic && (
+                  <p role="status" aria-live="polite" className="rounded-lg bg-blue-50 text-blue-950 text-xs px-3 py-2 ring-1 ring-blue-200">
+                    {playDiagnostic}
+                  </p>
+                )}
+                <Button className="w-full" onClick={() => { void startPlayCheckout() }} disabled={processing || checkingPlayDiagnostic}>
                   {processing ? 'Opening Google Play…' : `Buy ${selected.days}-day pass with Google Play`}
                 </Button>
                 <p className="text-xs text-slate-700 text-center">Google Play charges the payment method on your Play account. This is a one-time pass — it does not renew by itself.</p>

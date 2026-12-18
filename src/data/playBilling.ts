@@ -74,22 +74,72 @@ export async function getPlayBillingDiagnostic(): Promise<string | null> {
 }
 
 /**
+ * Read-only Google Play diagnostics for one configured in-app product.
+ * This checks native plugin dispatch and Play product lookup, but never invokes
+ * purchaseProduct, so it cannot open a payment sheet or charge the user.
+ */
+export async function diagnosePlayBillingProduct(productIdentifier: string, timeoutMs = 20_000): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stage = 'loading the native purchases plugin'
+  const diagnostic = (async () => {
+    const NativePurchases = await loadPlugin()
+    if (!NativePurchases) return 'The native purchases plugin is unavailable in this app.'
+
+    stage = 'calling the native plugin version method'
+    const versionResult = await NativePurchases.getPluginVersion()
+    const version = typeof versionResult?.version === 'string' ? versionResult.version : 'unknown'
+
+    stage = `querying Google Play for product ${productIdentifier}`
+    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
+    const { products } = await NativePurchases.getProducts({
+      productIdentifiers: [productIdentifier],
+      productType: PURCHASE_TYPE.INAPP,
+    })
+    const product = products.find((candidate) => candidate.identifier === productIdentifier)
+    if (product) {
+      return `Native plugin ${version} answered; Google Play returned this product${product.priceString ? ` at ${product.priceString}` : ''}. No purchase was started.`
+    }
+    return `Native plugin ${version} answered, but Google Play returned no details for this product (${products.length} product(s) returned). No purchase was started.`
+  })()
+
+  try {
+    return await Promise.race([
+      diagnostic.catch((cause: unknown) => {
+        const error = cause as Error & { code?: unknown }
+        const code = error && typeof error.code === 'string' ? ` [${error.code}]` : ''
+        const message = error instanceof Error && error.message ? error.message : 'unknown native error'
+        return `Read-only check failed while ${stage}${code}: ${message.slice(0, 240)}. No purchase was started.`
+      }),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(`Read-only check timed out while ${stage} after ${timeoutMs / 1000} seconds. No purchase was started.`), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
  * Verify the Capacitor-to-Android purchases bridge before invoking checkout.
  * This is a read-only native call; if it cannot return, no purchase is started.
  */
 export async function probePlayBillingBridge(timeoutMs = 8_000): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const diagnostic = await Promise.race([
-    getPlayBillingDiagnostic(),
+  const pluginVersion = await Promise.race([
+    loadPlugin().then(async (NativePurchases) => {
+      if (!NativePurchases) return null
+      const result = await NativePurchases.getPluginVersion()
+      return typeof result?.version === 'string' && result.version ? result.version : null
+    }).catch(() => null),
     new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), timeoutMs)
     }),
   ])
   if (timer) clearTimeout(timer)
-  if (!diagnostic) {
-    throw new Error('The Android Google Play billing bridge did not respond to a safe status check. No purchase was started; do not retry checkout until the app is updated.')
+  if (!pluginVersion) {
+    throw new Error('The Android Google Play plugin did not answer its safe version check. No purchase was started; do not retry checkout until the app is updated.')
   }
-  return diagnostic
+  return pluginVersion
 }
 
 export type PlayPurchaseOutcome =
