@@ -32,8 +32,8 @@ assert.match(playBillingSource, /probePlayBillingBridge[\s\S]*?Promise\.race[\s\
   'the app performs a time-bounded, read-only bridge probe before any purchase call')
 assert.match(playBillingSource, /probePlayBillingBridge\(timeoutMs = 8_000\)/,
   'a stalled native bridge probe fails closed within eight seconds')
-assert.match(playBillingSource, /listenForPlayBillingDiagnostic[\s\S]*?addListener\('billingDiagnostic'/,
-  'the app subscribes to native stages before launching checkout')
+assert.ok(!playBillingSource.includes('listenForPlayBillingDiagnostic'),
+  'the purchase path does not add a separate native event-listener bridge call')
 const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
 assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
   'the purchase flow invokes the native purchase method')
@@ -42,19 +42,17 @@ assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
 assert.match(plansScreenSource, /Native billing stage: /,
   'live native billing stages are displayed in the checkout UI')
-assert.match(plansScreenSource, /void listenForPlayBillingDiagnostic[\s\S]*?buyPlanWithGooglePlay/,
-  'diagnostic listener setup runs without blocking the purchase call')
-assert.ok(!plansScreenSource.includes('await listenForPlayBillingDiagnostic'),
-  'a stalled event-listener registration cannot prevent checkout from starting')
+assert.ok(!plansScreenSource.includes('listenForPlayBillingDiagnostic') && !plansScreenSource.includes("addListener('billingDiagnostic'"),
+  'checkout does not queue a separate diagnostic event-listener call before purchase')
 assert.match(plansScreenSource, /App is calling the native Google Play purchase method/,
   'the app distinguishes the native purchase invocation from listener setup')
-const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// Native stage events')[0] ?? ''
+const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// A single read-back')[0] ?? ''
 assert.ok(checkoutFlow.indexOf('await probePlayBillingBridge()') < checkoutFlow.indexOf('await buyPlanWithGooglePlay('),
   'a read-only native bridge probe must succeed before checkout can invoke Play')
 assert.match(checkoutFlow, /No purchase has started/,
   'the UI makes clear that the native bridge check itself cannot charge the user')
 assert.match(checkoutFlow, /getPlayBillingDiagnostic\(\)[\s\S]*?bridgeBaseline/,
-  'the app reads native state once after starting checkout if the event listener misses it')
+  'the app reads native state once after starting checkout without registering a listener')
 assert.match(plansScreenSource, /no native status reached the app/,
   'the timeout distinguishes a missing native callback from a known billing stage')
 const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]

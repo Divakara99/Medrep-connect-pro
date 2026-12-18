@@ -92,29 +92,6 @@ export async function probePlayBillingBridge(timeoutMs = 8_000): Promise<string>
   return diagnostic
 }
 
-/** Subscribe before purchase starts so native stages arrive even if its promise hangs. */
-export async function listenForPlayBillingDiagnostic(
-  onStage: (stage: string) => void,
-): Promise<() => void> {
-  const NativePurchases = await loadPlugin()
-  if (!NativePurchases) return () => undefined
-  try {
-    const plugin = NativePurchases as unknown as {
-      addListener?: (
-        eventName: 'billingDiagnostic',
-        listener: (payload: { stage?: unknown }) => void,
-      ) => Promise<{ remove: () => Promise<void> }>
-    }
-    if (typeof plugin.addListener !== 'function') return () => undefined
-    const handle = await plugin.addListener('billingDiagnostic', (payload) => {
-      if (typeof payload?.stage === 'string') onStage(payload.stage)
-    })
-    return () => { void handle.remove().catch(() => undefined) }
-  } catch {
-    return () => undefined
-  }
-}
-
 export type PlayPurchaseOutcome =
   | { ok: true; expiresAt?: string }
   | { ok: false; error: string; pending?: boolean }
