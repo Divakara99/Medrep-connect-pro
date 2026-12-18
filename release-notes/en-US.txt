@@ -1,3 +1,4 @@
+Added a minimal native billing breadcrumb to Android system reports so a stalled Play checkout can be diagnosed without a computer.
 Checkout diagnostics now register asynchronously so listener startup cannot block Google Play checkout.
 Checkout now starts the native purchase flow directly, skipping a separate BillingClient preflight that can stall.
 Checkout now streams native billing diagnostics to the screen, including the status reached before a timeout.

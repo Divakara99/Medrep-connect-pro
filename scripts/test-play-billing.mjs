@@ -19,6 +19,8 @@ assert.match(billingPatch, /getBillingDiagnostic[\s\S]*?lastBillingDiagnostic/,
   'native billing stage is available to the app for troubleshooting')
 assert.match(billingPatch, /notifyListeners\("billingDiagnostic"/,
   'native billing stages are streamed to the app before checkout resolves')
+assert.match(billingPatch, /Log\.i\(TAG, "Checkout diagnostic: " \+ stage\)/,
+  'a minimal billing breadcrumb is written to production Android bug reports without enabling verbose plugin logs')
 assert.match(billingPatch, /Checking Google Play Billing availability[\s\S]*?Google Play Billing availability check succeeded/,
   'native diagnostics include the initial BillingClient availability check')
 assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*?launchBillingFlow returned response/,

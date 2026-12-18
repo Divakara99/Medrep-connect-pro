@@ -2,14 +2,15 @@ diff --git a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr
 index 49189fb..2b81185 100644
 --- a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
 +++ b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  package ee.forgr.nativepurchases;
  
 +import android.app.Activity;
++import android.util.Log;
  import android.content.pm.PackageInfo;
  import android.content.pm.PackageManager;
  import android.os.Build;
-@@ -56,6 +57,15 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -56,6 +57,17 @@ public class NativePurchasesPlugin extends Plugin {
      });
      private BillingClient billingClient;
      private volatile boolean autoFinishTransactions = true;
@@ -17,7 +18,9 @@ index 49189fb..2b81185 100644
 +
 +    private void setBillingDiagnostic(String stage) {
 +        lastBillingDiagnostic = stage;
-+        NativePurchasesLog.i(TAG, "Checkout diagnostic: " + stage);
++        // This single sanitized breadcrumb remains available in production bug reports.
++        // The plugin's verbose logs stay disabled, avoiding purchase-related noise.
++        Log.i(TAG, "Checkout diagnostic: " + stage);
 +        JSObject diagnostic = new JSObject();
 +        diagnostic.put("stage", stage);
 +        notifyListeners("billingDiagnostic", diagnostic);
