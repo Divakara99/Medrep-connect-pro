@@ -17,7 +17,7 @@ import { isAndroidApp } from '../data/platform'
 import { TermsPage } from './TermsPage'
 import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
-import { buyPlanWithGooglePlay, getPlayBillingDiagnostic, listenForPlayBillingDiagnostic, loadPlayPrices, restorePlayPurchases } from '../data/playBilling'
+import { buyPlanWithGooglePlay, getPlayBillingDiagnostic, listenForPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
 
 const PLAY_CHECKOUT_TIMEOUT_MESSAGE = 'Google Play did not return a checkout result. Check Play order history before retrying.'
 
@@ -306,6 +306,10 @@ export function PlansScreen({
     playCheckoutActiveRef.current = true
     clearBillingListener()
     try {
+      setBillingStage('Checking the native Google Play bridge. No purchase has started.')
+      const bridgeBaseline = await probePlayBillingBridge()
+      setBillingStage('Native Google Play bridge responded; starting checkout.')
+
       // Listener setup is best-effort and must never block the purchase call.
       // A stalled addListener bridge previously kept checkout at this stage.
       void listenForPlayBillingDiagnostic(recordNativeBillingStage).then((removeListener) => {
@@ -313,6 +317,16 @@ export function PlansScreen({
         else removeListener()
       })
       setBillingStage('App is calling the native Google Play purchase method.')
+      // Read back once in case native plugin events were not delivered. The
+      // baseline comparison avoids showing a stale stage from an earlier try.
+      window.setTimeout(() => {
+        if (!playCheckoutActiveRef.current || nativeBillingStageRef.current) return
+        void getPlayBillingDiagnostic().then((diagnostic) => {
+          if (playCheckoutActiveRef.current && diagnostic && diagnostic !== bridgeBaseline) {
+            recordNativeBillingStage(diagnostic)
+          }
+        })
+      }, 1_000)
       const outcome = await buyPlanWithGooglePlay(selected, user.id)
       if (!outcome.ok) {
         if (outcome.pending) setVerificationPending(true)

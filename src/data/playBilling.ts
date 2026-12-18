@@ -73,6 +73,25 @@ export async function getPlayBillingDiagnostic(): Promise<string | null> {
   }
 }
 
+/**
+ * Verify the Capacitor-to-Android purchases bridge before invoking checkout.
+ * This is a read-only native call; if it cannot return, no purchase is started.
+ */
+export async function probePlayBillingBridge(timeoutMs = 8_000): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const diagnostic = await Promise.race([
+    getPlayBillingDiagnostic(),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs)
+    }),
+  ])
+  if (timer) clearTimeout(timer)
+  if (!diagnostic) {
+    throw new Error('The Android Google Play billing bridge did not respond to a safe status check. No purchase was started; do not retry checkout until the app is updated.')
+  }
+  return diagnostic
+}
+
 /** Subscribe before purchase starts so native stages arrive even if its promise hangs. */
 export async function listenForPlayBillingDiagnostic(
   onStage: (stage: string) => void,

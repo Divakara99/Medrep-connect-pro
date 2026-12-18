@@ -28,6 +28,10 @@ assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*
 const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
 assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
   'the app safely reads the native billing diagnostic')
+assert.match(playBillingSource, /probePlayBillingBridge[\s\S]*?Promise\.race[\s\S]*?No purchase was started/,
+  'the app performs a time-bounded, read-only bridge probe before any purchase call')
+assert.match(playBillingSource, /probePlayBillingBridge\(timeoutMs = 8_000\)/,
+  'a stalled native bridge probe fails closed within eight seconds')
 assert.match(playBillingSource, /listenForPlayBillingDiagnostic[\s\S]*?addListener\('billingDiagnostic'/,
   'the app subscribes to native stages before launching checkout')
 const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
@@ -44,6 +48,13 @@ assert.ok(!plansScreenSource.includes('await listenForPlayBillingDiagnostic'),
   'a stalled event-listener registration cannot prevent checkout from starting')
 assert.match(plansScreenSource, /App is calling the native Google Play purchase method/,
   'the app distinguishes the native purchase invocation from listener setup')
+const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// Native stage events')[0] ?? ''
+assert.ok(checkoutFlow.indexOf('await probePlayBillingBridge()') < checkoutFlow.indexOf('await buyPlanWithGooglePlay('),
+  'a read-only native bridge probe must succeed before checkout can invoke Play')
+assert.match(checkoutFlow, /No purchase has started/,
+  'the UI makes clear that the native bridge check itself cannot charge the user')
+assert.match(checkoutFlow, /getPlayBillingDiagnostic\(\)[\s\S]*?bridgeBaseline/,
+  'the app reads native state once after starting checkout if the event listener misses it')
 assert.match(plansScreenSource, /no native status reached the app/,
   'the timeout distinguishes a missing native callback from a known billing stage')
 const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
