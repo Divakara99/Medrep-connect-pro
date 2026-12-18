@@ -1,3 +1,5 @@
+import { registerPlugin } from '@capacitor/core'
+import type { NativePurchasesPlugin as NativePurchasesApi, PURCHASE_TYPE as PurchaseType } from '@capgo/native-purchases'
 import { billingErrorMessage } from './storeMessages'
 import { isAndroidApp } from './platform'
 import { supabase } from './supabase'
@@ -17,21 +19,23 @@ import type { Plan } from './plans'
  *   3. The app refreshes the server subscription. A success toast in the app
  *      never activates anything by itself.
  *
- * The plugin is imported lazily so the website never loads billing code.
+ * The native proxy is registered synchronously to avoid a lazy WebView chunk
+ * hanging before the plugin can be called. Android-only functions are still
+ * gated by isAndroidApp(); the website never invokes billing methods.
  * `autoFinishTransactions` is disabled in capacitor.config.ts, so nothing is
  * acknowledged before the server has verified the token.
  */
 
-type NativePurchasesPlugin = typeof import('@capgo/native-purchases').NativePurchases
-
-let pluginPromise: Promise<NativePurchasesPlugin | null> | null = null
+// Register the Capacitor proxy synchronously instead of importing the plugin
+// through a lazy JS chunk. On-device diagnostics showed that this dynamic
+// import never resolved in the Android WebView, so checkout never reached the
+// native purchase method. The type-only package import does not create a chunk.
+type NativePurchasesPlugin = NativePurchasesApi
+const NativePurchases = registerPlugin<NativePurchasesPlugin>('NativePurchases')
+const IN_APP_PRODUCT_TYPE = 'inapp' as PurchaseType
 
 async function loadPlugin(): Promise<NativePurchasesPlugin | null> {
-  if (!isAndroidApp()) return null
-  pluginPromise ??= import('@capgo/native-purchases')
-    .then((module) => module.NativePurchases)
-    .catch(() => null)
-  return pluginPromise
+  return isAndroidApp() ? NativePurchases : null
 }
 
 /** Localised Play prices for the plans that have a Play product, keyed by plan id. */
@@ -42,10 +46,9 @@ export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>
   const withProducts = plans.filter((plan) => plan.playProductId)
   if (withProducts.length === 0) return prices
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
     const { products } = await NativePurchases.getProducts({
       productIdentifiers: withProducts.map((plan) => plan.playProductId as string),
-      productType: PURCHASE_TYPE.INAPP,
+      productType: IN_APP_PRODUCT_TYPE,
     })
     for (const product of products) {
       const plan = withProducts.find((candidate) => candidate.playProductId === product.identifier)
@@ -80,7 +83,7 @@ export async function getPlayBillingDiagnostic(): Promise<string | null> {
  */
 export async function diagnosePlayBillingProduct(productIdentifier: string, timeoutMs = 20_000): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  let stage = 'loading the native purchases plugin'
+  let stage = 'checking the native purchases plugin bridge'
   const diagnostic = (async () => {
     const NativePurchases = await loadPlugin()
     if (!NativePurchases) return 'The native purchases plugin is unavailable in this app.'
@@ -90,10 +93,9 @@ export async function diagnosePlayBillingProduct(productIdentifier: string, time
     const version = typeof versionResult?.version === 'string' ? versionResult.version : 'unknown'
 
     stage = `querying Google Play for product ${productIdentifier}`
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
     const { products } = await NativePurchases.getProducts({
       productIdentifiers: [productIdentifier],
-      productType: PURCHASE_TYPE.INAPP,
+      productType: IN_APP_PRODUCT_TYPE,
     })
     const product = products.find((candidate) => candidate.identifier === productIdentifier)
     if (product) {
@@ -179,13 +181,12 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
     return { ok: false, error: 'This plan is not available on Google Play yet. Please try another plan or contact support.' }
   }
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
     // purchaseProduct performs its own BillingClient connection and reports
     // concrete setup failures. Avoid the separate isBillingSupported preflight:
     // it opens a second client and can hang before the real purchase path starts.
     const transaction = await NativePurchases.purchaseProduct({
       productIdentifier: plan.playProductId,
-      productType: PURCHASE_TYPE.INAPP,
+      productType: IN_APP_PRODUCT_TYPE,
       isConsumable: true,
       autoAcknowledgePurchases: false,
       ...(appAccountToken ? { appAccountToken } : {}),
@@ -223,8 +224,7 @@ export async function restorePlayPurchases(plans: Plan[]): Promise<{ restored: n
   const NativePurchases = await loadPlugin()
   if (!NativePurchases) return { restored: 0 }
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
-    const { purchases } = await NativePurchases.getPurchases({ productType: PURCHASE_TYPE.INAPP })
+    const { purchases } = await NativePurchases.getPurchases({ productType: IN_APP_PRODUCT_TYPE })
     let restored = 0
     for (const purchase of purchases ?? []) {
       if (!purchase.purchaseToken || (purchase.purchaseState && purchase.purchaseState !== '1')) continue

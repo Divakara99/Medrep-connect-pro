@@ -26,6 +26,10 @@ assert.match(billingPatch, /Checking Google Play Billing availability[\s\S]*?Goo
 assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*?launchBillingFlow returned response/,
   'native diagnostics identify the product query and launch stages')
 const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
+assert.match(playBillingSource, /registerPlugin<NativePurchasesPlugin>\('NativePurchases'\)/,
+  'the Android billing proxy is registered synchronously instead of waiting for a lazy module chunk')
+assert.ok(!playBillingSource.includes("import('@capgo/native-purchases')"),
+  'billing methods do not depend on the lazy native-purchases module import that timed out on device')
 assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
   'the app safely reads the native billing diagnostic')
 assert.match(playBillingSource, /probePlayBillingBridge[\s\S]*?Promise\.race[\s\S]*?No purchase was started/,
