@@ -1,5 +1,5 @@
 diff --git a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
-index 49189fb..2b81185 100644
+index 49189fb..e22132e 100644
 --- a/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
 +++ b/node_modules/@capgo/native-purchases/android/src/main/java/ee/forgr/nativepurchases/NativePurchasesPlugin.java
 @@ -1,5 +1,7 @@
@@ -10,7 +10,7 @@ index 49189fb..2b81185 100644
  import android.content.pm.PackageInfo;
  import android.content.pm.PackageManager;
  import android.os.Build;
-@@ -56,6 +57,17 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -56,6 +58,17 @@ public class NativePurchasesPlugin extends Plugin {
      });
      private BillingClient billingClient;
      private volatile boolean autoFinishTransactions = true;
@@ -28,7 +28,7 @@ index 49189fb..2b81185 100644
  
      @PluginMethod
      public void configure(PluginCall call) {
-@@ -173,24 +183,31 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -173,24 +186,31 @@ public class NativePurchasesPlugin extends Plugin {
      @PluginMethod
      public void isBillingSupported(PluginCall call) {
          NativePurchasesLog.d(TAG, "isBillingSupported() called");
@@ -62,7 +62,7 @@ index 49189fb..2b81185 100644
                  closeBillingClient();
                  JSObject ret = new JSObject();
                  ret.put("isBillingSupported", false);
-@@ -276,6 +293,10 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -276,6 +296,10 @@ public class NativePurchasesPlugin extends Plugin {
              } catch (RuntimeException e) {
                  NativePurchasesLog.e(TAG, "Failed to initialize billing client: " + e.getMessage());
                  closeBillingClient();
@@ -73,7 +73,16 @@ index 49189fb..2b81185 100644
              } catch (Exception e) {
                  NativePurchasesLog.e(TAG, "Billing task failed: " + e.getMessage());
                  closeBillingClient();
-@@ -386,6 +407,7 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -319,6 +343,8 @@ public class NativePurchasesPlugin extends Plugin {
+      */
+     private static String billingResponseCodeName(int code) {
+         switch (code) {
++            case BillingClient.BillingResponseCode.OK:
++                return "OK";
+             case BillingClient.BillingResponseCode.USER_CANCELED:
+                 return "USER_CANCELED";
+             case BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED:
+@@ -386,6 +412,7 @@ public class NativePurchasesPlugin extends Plugin {
          NativePurchasesLog.d(TAG, "Is acknowledged: " + purchase.isAcknowledged());
  
          if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) {
@@ -81,7 +90,7 @@ index 49189fb..2b81185 100644
              NativePurchasesLog.d(TAG, "Purchase state is PURCHASED");
              boolean isConsumable = purchaseCall != null && purchaseCall.getBoolean("isConsumable", false);
              boolean autoAcknowledge = purchaseCall != null ? purchaseCall.getBoolean("autoAcknowledgePurchases", true) : true;
-@@ -583,6 +605,8 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -583,6 +610,8 @@ public class NativePurchasesPlugin extends Plugin {
                      new PurchasesUpdatedListener() {
                          @Override
                          public void onPurchasesUpdated(@NonNull BillingResult billingResult, List<Purchase> purchases) {
@@ -90,7 +99,7 @@ index 49189fb..2b81185 100644
                              NativePurchasesLog.d(TAG, "onPurchasesUpdated() called");
                              NativePurchasesLog.d(
                                  TAG,
-@@ -590,16 +614,19 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -590,16 +619,19 @@ public class NativePurchasesPlugin extends Plugin {
                              );
                              NativePurchasesLog.d(TAG, "Purchases count: " + (purchases != null ? purchases.size() : 0));
                              NativePurchasesLog.i(NativePurchasesPlugin.TAG, "onPurchasesUpdated" + billingResult);
@@ -114,7 +123,7 @@ index 49189fb..2b81185 100644
                                      );
                                  }
                              }
-@@ -711,9 +738,17 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -711,9 +743,17 @@ public class NativePurchasesPlugin extends Plugin {
          }
      }
  
@@ -132,7 +141,7 @@ index 49189fb..2b81185 100644
          String productIdentifier = call.getString("productIdentifier");
          String planIdentifier = call.getString("planIdentifier");
          String offerToken = call.getString("offerToken");
-@@ -780,7 +815,9 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -780,7 +820,9 @@ public class NativePurchasesPlugin extends Plugin {
          );
          QueryProductDetailsParams params = QueryProductDetailsParams.newBuilder().setProductList(productList).build();
          NativePurchasesLog.d(TAG, "Initializing billing client for purchase");
@@ -142,7 +151,7 @@ index 49189fb..2b81185 100644
              NativePurchasesLog.d(TAG, "Querying product details for purchase");
              billingClient.queryProductDetailsAsync(
                  params,
-@@ -790,101 +827,157 @@ public class NativePurchasesPlugin extends Plugin {
+@@ -790,101 +832,157 @@ public class NativePurchasesPlugin extends Plugin {
                          @NonNull BillingResult billingResult,
                          @NonNull QueryProductDetailsResult queryProductDetailsResult
                      ) {

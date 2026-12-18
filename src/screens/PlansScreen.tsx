@@ -17,7 +17,7 @@ import { isAndroidApp } from '../data/platform'
 import { TermsPage } from './TermsPage'
 import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
-import { buyPlanWithGooglePlay, diagnosePlayBillingProduct, getPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
+import { buyPlanWithGooglePlay, diagnosePlayBillingProduct, getPlayBillingDiagnostic, listenForPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
 
 const PLAY_CHECKOUT_TIMEOUT_MESSAGE = 'Google Play did not return a checkout result. Check Play order history before retrying.'
 const NO_NATIVE_BILLING_DIAGNOSTIC = 'No Google Play checkout has been attempted in this app session.'
@@ -313,16 +313,25 @@ export function PlansScreen({
     setBillingStage('App is starting the native Google Play purchase flow.')
     setBillingStageIsNative(false)
     playCheckoutActiveRef.current = true
+    let diagnosticListener: Awaited<ReturnType<typeof listenForPlayBillingDiagnostic>> = null
     try {
       setBillingStage('Checking the native Google Play bridge. No purchase has started.')
       const pluginVersion = await probePlayBillingBridge()
-      setBillingStage(`Native purchases plugin ${pluginVersion} responded; starting checkout.`)
+      setBillingStage(`Native purchases plugin ${pluginVersion} responded; preparing checkout diagnostics.`)
 
-      // Do not make a separate addListener bridge call before purchaseProduct.
-      // Read the native stage once after starting checkout instead.
+      // Listen before opening the Play sheet so an asynchronous purchase update
+      // cannot be lost. This event reports native callback stages; it does not
+      // create another BillingClient or initiate a purchase.
+      diagnosticListener = await listenForPlayBillingDiagnostic((stage) => {
+        if (playCheckoutActiveRef.current) recordNativeBillingStage(stage)
+      })
+      if (!diagnosticListener) {
+        setBillingStage('Native callback diagnostics could not attach; continuing with the purchase result and server status.')
+      }
+
       setBillingStage('App is calling the native Google Play purchase method.')
-      // Read back once after invocation. Ignore the plugin's initial sentinel
-      // so it cannot be mistaken for progress from this checkout.
+      // Keep a one-time read-back as a fallback for builds that lack the
+      // diagnostic event. It never starts a purchase.
       window.setTimeout(() => {
         if (!playCheckoutActiveRef.current || nativeBillingStageRef.current) return
         void getPlayBillingDiagnostic().then((diagnostic) => {
@@ -331,7 +340,10 @@ export function PlansScreen({
           }
         })
       }, 1_000)
-      const outcome = await buyPlanWithGooglePlay(selected, user.id)
+      const outcome = await buyPlanWithGooglePlay(selected, user.id, (stage) => {
+        setBillingStage(stage)
+        setBillingStageIsNative(false)
+      })
       if (!outcome.ok) {
         if (outcome.pending) setVerificationPending(true)
         setError(outcome.error)
@@ -349,12 +361,13 @@ export function PlansScreen({
       setError(playError instanceof Error ? playError.message : 'Google Play purchase failed.')
     } finally {
       playCheckoutActiveRef.current = false
+      if (diagnosticListener) void diagnosticListener.remove().catch(() => undefined)
       setProcessing(false)
     }
   }
 
-  // A single read-back can surface native progress without a separate event
-  // subscription competing with the purchase call on the Capacitor bridge.
+  // Native checkout events and JavaScript/server stages are surfaced separately
+  // so the last confirmed handoff is visible if a purchase is interrupted.
   useEffect(() => {
     if (!inApp || !processing) return
     const timer = window.setTimeout(() => {

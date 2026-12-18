@@ -77,6 +77,59 @@ export async function getPlayBillingDiagnostic(): Promise<string | null> {
   }
 }
 
+export type PlayBillingDiagnosticListener = { remove: () => Promise<void> }
+
+/**
+ * Subscribe to native billing stages before checkout starts. The native plugin
+ * emits the asynchronous Play callback and purchase-result stages here, which
+ * lets us distinguish "launchBillingFlow returned OK" from an actual purchase
+ * callback and from the JavaScript/server verification steps that follow.
+ */
+export async function listenForPlayBillingDiagnostic(
+  onStage: (stage: string) => void,
+  timeoutMs = 5_000,
+): Promise<PlayBillingDiagnosticListener | null> {
+  const NativePurchases = loadPlugin()
+  if (!NativePurchases) return null
+  const plugin = NativePurchases as unknown as {
+    addListener?: (
+      eventName: 'billingDiagnostic',
+      listener: (event: { stage?: unknown }) => void,
+    ) => Promise<PlayBillingDiagnosticListener>
+  }
+  if (typeof plugin.addListener !== 'function') return null
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = false
+  const registration = plugin.addListener('billingDiagnostic', (event) => {
+    if (typeof event?.stage !== 'string') return
+    try {
+      onStage(event.stage)
+    } catch {
+      // Diagnostics must never interrupt the purchase callback.
+    }
+  }).then((listener) => {
+    if (expired) {
+      void listener.remove().catch(() => undefined)
+      return null
+    }
+    return listener
+  }).catch(() => null)
+
+  const listener = await Promise.race([
+    registration,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        expired = true
+        resolve(null)
+      }, timeoutMs)
+    }),
+  ])
+  if (timer) clearTimeout(timer)
+  if (!listener) expired = true
+  return listener
+}
+
 /**
  * Read-only Google Play diagnostics for one configured in-app product.
  * This checks native plugin dispatch and Play product lookup, but never invokes
@@ -176,7 +229,11 @@ async function invokeVerify(body: Record<string, unknown>): Promise<Record<strin
  * Consumable one-time passes: the server consumes the token after granting,
  * so the same pass can be bought again (renewal) later.
  */
-export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string): Promise<PlayPurchaseOutcome> {
+export async function buyPlanWithGooglePlay(
+  plan: Plan,
+  appAccountToken?: string,
+  onStage?: (stage: string) => void,
+): Promise<PlayPurchaseOutcome> {
   const NativePurchases = loadPlugin()
   if (!NativePurchases) return { ok: false, error: 'Google Play Billing is available in the Android app only.' }
   if (!plan.playProductId) {
@@ -193,12 +250,18 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
       autoAcknowledgePurchases: false,
       ...(appAccountToken ? { appAccountToken } : {}),
     })
+    onStage?.('The native purchase result reached the app.')
     if (transaction.purchaseState && transaction.purchaseState !== '1') {
+      onStage?.('Google Play returned a pending purchase; server verification has not started.')
       return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
     }
     const purchaseToken = transaction.purchaseToken
-    if (!purchaseToken) return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
+    if (!purchaseToken) {
+      onStage?.('The native result contained no purchase token; server verification has not started.')
+      return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
+    }
 
+    onStage?.('Submitting the purchase token for server verification.')
     const result = await invokeVerify({
       planId: plan.id,
       productId: plan.playProductId,
@@ -206,10 +269,13 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
       orderId: transaction.transactionId,
     })
     if (result.ok !== true) {
+      onStage?.('The server did not confirm the purchase; access remains inactive.')
       return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
     }
+    onStage?.('The server verified the purchase and confirmed activation.')
     return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
   } catch (cause) {
+    onStage?.('The native purchase or server verification step failed before activation.')
     // Raw Play codes ("ITEM_UNAVAILABLE", "BILLING_UNAVAILABLE", ...) mean
     // nothing on a phone, and "check your connection" is wrong advice while the
     // products are still in review — storeMessages.ts decides the sentence.
