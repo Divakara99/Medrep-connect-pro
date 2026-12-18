@@ -19,6 +19,8 @@ assert.match(billingPatch, /getBillingDiagnostic[\s\S]*?lastBillingDiagnostic/,
   'native billing stage is available to the app for troubleshooting')
 assert.match(billingPatch, /onPurchasesUpdated[\s\S]*?Play purchase callback received[\s\S]*?handlePurchase\(purchases\.get\(0\), purchaseCall\)/,
   'the native purchase callback records its status before resolving the JavaScript purchase call')
+assert.match(billingPatch, /Play returned a pending purchase[\s\S]*?Play returned a non-purchased state/,
+  'native diagnostics distinguish pending and non-purchased callback states')
 assert.match(billingPatch, /case BillingClient\.BillingResponseCode\.OK:[\s\S]*?return "OK"/,
   'successful response code zero is labelled OK instead of UNKNOWN_0')
 assert.match(billingPatch, /notifyListeners\("billingDiagnostic"/,
@@ -58,13 +60,16 @@ assert.ok(playBillingSource.includes("addListener('billingDiagnostic'") && playB
 const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
 assert.match(purchaseFlow, /native purchase result reached the app[\s\S]*?Submitting the purchase token for server verification[\s\S]*?server did not confirm the purchase|server verified the purchase/,
   'JavaScript exposes the handoff from native purchase result to server verification outcome')
+assert.ok(purchaseFlow.includes('native purchase call failed before a purchase result reached the app')
+  && purchaseFlow.includes('server verification request failed before activation'),
+  'native checkout failures are distinguished from server verification failures')
 assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
   'the purchase flow invokes the native purchase method')
 assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
   'checkout skips the extra BillingClient preflight that stalled before the purchase request')
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
-assert.match(plansScreenSource, /Native billing stage: /,
-  'live native billing stages are displayed in the checkout UI')
+assert.match(plansScreenSource, /Native callback:[\s\S]*?Native stage[\s\S]*?App status/,
+  'native callback evidence stays visible separately from JavaScript and server stages')
 assert.ok(plansScreenSource.includes('Check Google Play setup — no purchase') && plansScreenSource.includes('void runPlayDiagnostic()'),
   'the checkout sheet offers a separate read-only diagnostics action')
 assert.match(plansScreenSource, /diagnosePlayBillingProduct\(selected\.playProductId\)/,

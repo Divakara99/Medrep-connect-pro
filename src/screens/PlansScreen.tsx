@@ -69,6 +69,8 @@ export function PlansScreen({
   const [error, setError] = useState<string | null>(null)
   const [billingStage, setBillingStage] = useState<string | null>(null)
   const [billingStageIsNative, setBillingStageIsNative] = useState(false)
+  const [lastNativeBillingStage, setLastNativeBillingStage] = useState<string | null>(null)
+  const [nativeCallbackStatus, setNativeCallbackStatus] = useState<string | null>(null)
   const [playDiagnostic, setPlayDiagnostic] = useState<string | null>(null)
   const [checkingPlayDiagnostic, setCheckingPlayDiagnostic] = useState(false)
   const nativeBillingStageRef = useRef<string | null>(null)
@@ -93,6 +95,8 @@ export function PlansScreen({
 
   function recordNativeBillingStage(stage: string) {
     nativeBillingStageRef.current = stage
+    setLastNativeBillingStage(stage)
+    setNativeCallbackStatus('The native plugin emitted a billing diagnostic.')
     setBillingStage(stage)
     setBillingStageIsNative(true)
     if (checkoutTimedOutRef.current) {
@@ -203,6 +207,8 @@ export function PlansScreen({
     checkoutTimedOutRef.current = false
     setBillingStage(null)
     setBillingStageIsNative(false)
+    setLastNativeBillingStage(null)
+    setNativeCallbackStatus(null)
     setCloseAsk(false)
     setProcessing(false)
     setSelectedId(plan.id)
@@ -309,6 +315,8 @@ export function PlansScreen({
     setError(null)
     setVerificationPending(false)
     nativeBillingStageRef.current = null
+    setLastNativeBillingStage(null)
+    setNativeCallbackStatus(null)
     checkoutTimedOutRef.current = false
     setBillingStage('App is starting the native Google Play purchase flow.')
     setBillingStageIsNative(false)
@@ -325,8 +333,11 @@ export function PlansScreen({
       diagnosticListener = await listenForPlayBillingDiagnostic((stage) => {
         if (playCheckoutActiveRef.current) recordNativeBillingStage(stage)
       })
+      setNativeCallbackStatus(diagnosticListener
+        ? 'Native callback listener attached; waiting for Play events.'
+        : 'Native callback listener did not attach; native callback details may be unavailable.')
       if (!diagnosticListener) {
-        setBillingStage('Native callback diagnostics could not attach; continuing with the purchase result and server status.')
+        setBillingStage('Callback diagnostics unavailable; continuing with purchase and server verification.')
       }
 
       setBillingStage('App is calling the native Google Play purchase method.')
@@ -753,10 +764,15 @@ export function PlansScreen({
             )}
 
             {error && <div role="alert" className="rounded-lg bg-red-50 text-red-900 text-sm font-medium px-3 py-2 ring-1 ring-red-300">{error}</div>}
-            {inApp && billingStage && (
-              <p role="status" aria-live="polite" className="rounded-lg bg-blue-50 text-blue-950 text-xs px-3 py-2 ring-1 ring-blue-200">
-                {billingStageIsNative ? 'Native billing stage: ' : 'App status: '}{billingStage}
-              </p>
+            {inApp && (billingStage || nativeCallbackStatus) && (
+              <div role="status" aria-live="polite" className="rounded-lg bg-blue-50 text-blue-950 text-xs px-3 py-2 ring-1 ring-blue-200 space-y-1">
+                {nativeCallbackStatus && (
+                  <p><span className="font-bold">Native callback:</span> {lastNativeBillingStage ?? nativeCallbackStatus}</p>
+                )}
+                {billingStage && (
+                  <p><span className="font-bold">{billingStageIsNative ? 'Native stage' : 'App status'}:</span> {billingStage}</p>
+                )}
+              </div>
             )}
             {inApp ? (
               <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-800 space-y-1">

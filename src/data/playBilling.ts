@@ -239,48 +239,59 @@ export async function buyPlanWithGooglePlay(
   if (!plan.playProductId) {
     return { ok: false, error: 'This plan is not available on Google Play yet. Please try another plan or contact support.' }
   }
+  let transaction: Awaited<ReturnType<typeof NativePurchases.purchaseProduct>>
   try {
     // purchaseProduct performs its own BillingClient connection and reports
     // concrete setup failures. Avoid the separate isBillingSupported preflight:
     // it opens a second client and can hang before the real purchase path starts.
-    const transaction = await NativePurchases.purchaseProduct({
+    transaction = await NativePurchases.purchaseProduct({
       productIdentifier: plan.playProductId,
       productType: IN_APP_PRODUCT_TYPE,
       isConsumable: true,
       autoAcknowledgePurchases: false,
       ...(appAccountToken ? { appAccountToken } : {}),
     })
-    onStage?.('The native purchase result reached the app.')
-    if (transaction.purchaseState && transaction.purchaseState !== '1') {
-      onStage?.('Google Play returned a pending purchase; server verification has not started.')
-      return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
-    }
-    const purchaseToken = transaction.purchaseToken
-    if (!purchaseToken) {
-      onStage?.('The native result contained no purchase token; server verification has not started.')
-      return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
-    }
-
-    onStage?.('Submitting the purchase token for server verification.')
-    const result = await invokeVerify({
-      planId: plan.id,
-      productId: plan.playProductId,
-      purchaseToken,
-      orderId: transaction.transactionId,
-    })
-    if (result.ok !== true) {
-      onStage?.('The server did not confirm the purchase; access remains inactive.')
-      return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
-    }
-    onStage?.('The server verified the purchase and confirmed activation.')
-    return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
   } catch (cause) {
-    onStage?.('The native purchase or server verification step failed before activation.')
+    onStage?.('The native purchase call failed before a purchase result reached the app.')
     // Raw Play codes ("ITEM_UNAVAILABLE", "BILLING_UNAVAILABLE", ...) mean
     // nothing on a phone, and "check your connection" is wrong advice while the
     // products are still in review — storeMessages.ts decides the sentence.
     return { ok: false, error: billingErrorMessage(cause).message }
   }
+
+  onStage?.('The native purchase result reached the app.')
+  if (transaction.purchaseState && transaction.purchaseState !== '1') {
+    onStage?.('Google Play returned a pending purchase; server verification has not started.')
+    return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
+  }
+  const purchaseToken = transaction.purchaseToken
+  if (!purchaseToken) {
+    onStage?.('The native result contained no purchase token; server verification has not started.')
+    return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
+  }
+
+  onStage?.('Submitting the purchase token for server verification.')
+  let result: Record<string, unknown>
+  try {
+    result = await invokeVerify({
+      planId: plan.id,
+      productId: plan.playProductId,
+      purchaseToken,
+      orderId: transaction.transactionId,
+    })
+  } catch {
+    onStage?.('The native result reached the app, but the server verification request failed before activation.')
+    return {
+      ok: false,
+      error: 'Google Play returned a purchase, but server verification did not complete. Access remains inactive; do not buy again if Play lists this order.',
+    }
+  }
+  if (result.ok !== true) {
+    onStage?.('The server did not confirm the purchase; access remains inactive.')
+    return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
+  }
+  onStage?.('The server verified the purchase and confirmed activation.')
+  return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
 }
 
 /**
