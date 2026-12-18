@@ -63,6 +63,15 @@ assert.match(purchaseFlow, /native purchase result reached the app[\s\S]*?Submit
 assert.ok(purchaseFlow.includes('native purchase call failed before a purchase result reached the app')
   && purchaseFlow.includes('server verification request failed before activation'),
   'native checkout failures are distinguished from server verification failures')
+assert.match(purchaseFlow, /orderId: transaction\.orderId/,
+  'verification cross-check receives the Google Play order ID, not the purchase token stored as transactionId')
+assert.ok(!purchaseFlow.includes('orderId: transaction.transactionId'),
+  'the purchase token is never mislabeled and sent as the Play order ID')
+const restoreFlow = playBillingSource.split('export async function restorePlayPurchases')[1] ?? ''
+assert.match(restoreFlow, /orderId: purchase\.orderId/,
+  'restore sends the native Google Play order ID for the same server-side cross-check')
+assert.ok(!restoreFlow.includes('orderId: purchase.transactionId'),
+  'restore never sends a purchase token as the Play order ID')
 assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
   'the purchase flow invokes the native purchase method')
 assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),

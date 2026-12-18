@@ -277,7 +277,7 @@ export async function buyPlanWithGooglePlay(
       planId: plan.id,
       productId: plan.playProductId,
       purchaseToken,
-      orderId: transaction.transactionId,
+      orderId: transaction.orderId,
     })
   } catch {
     onStage?.('The native result reached the app, but the server verification request failed before activation.')
@@ -314,7 +314,7 @@ export async function restorePlayPurchases(plans: Plan[]): Promise<{ restored: n
           planId: plan.id,
           productId: plan.playProductId,
           purchaseToken: purchase.purchaseToken,
-          orderId: purchase.transactionId,
+          orderId: purchase.orderId,
         })
         if (result.ok === true) restored += 1
       } catch {
