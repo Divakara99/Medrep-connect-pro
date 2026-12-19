@@ -19,7 +19,6 @@ import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
 import { buyPlanWithGooglePlay, loadPlayPrices, restorePlayPurchases } from '../data/playBilling'
 
-
 /** One labelled line inside a receipt. */
 function ReceiptField({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
@@ -285,14 +284,13 @@ export function PlansScreen({
     }
   }
 
-  // Google Play can leave the purchase promise hanging (system UI dismissed, no
-  // network). Never let that lock the sheet: after three minutes the buttons
-  // come back and the sheet says what to do.
+  // Never leave checkout locked if Play does not return. Reopening Plans
+  // automatically retries restoration; the user is warned not to pay twice.
   useEffect(() => {
     if (!inApp || !processing) return
     const timer = window.setTimeout(() => {
       setProcessing(false)
-      setError('Google Play has not answered yet. If you completed the payment, reopen Plans — the purchase is restored automatically, and nothing was charged twice.')
+      setError('Google Play has not returned a result yet. If you completed payment, do not pay again; reopen Plans to restore your purchase.')
     }, 180_000)
     return () => window.clearTimeout(timer)
   }, [inApp, processing])

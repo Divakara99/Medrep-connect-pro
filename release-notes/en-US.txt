@@ -1,3 +1,1 @@
-Added a one-tap refresh button for job seekers, administrators, and vacancy teams.
-Improved sign-in session persistence when reopening the app.
-Vacancy details now show a manager email only when one was provided; the admin email is not used as a fallback.
+Fixed Google Play pass checkout so verified purchases activate correctly.

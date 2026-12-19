@@ -1,3 +1,5 @@
+import { registerPlugin } from '@capacitor/core'
+import type { NativePurchasesPlugin as NativePurchasesApi, PURCHASE_TYPE as PurchaseType } from '@capgo/native-purchases'
 import { billingErrorMessage } from './storeMessages'
 import { isAndroidApp } from './platform'
 import { supabase } from './supabase'
@@ -17,35 +19,37 @@ import type { Plan } from './plans'
  *   3. The app refreshes the server subscription. A success toast in the app
  *      never activates anything by itself.
  *
- * The plugin is imported lazily so the website never loads billing code.
+ * The native proxy is registered synchronously and never returned through a
+ * Promise: Capacitor's Proxy intercepts `then`, so Promise assimilation can
+ * hang before any billing method is dispatched. Android-only functions remain
+ * gated by isAndroidApp(); the website never invokes billing methods.
  * `autoFinishTransactions` is disabled in capacitor.config.ts, so nothing is
  * acknowledged before the server has verified the token.
  */
 
-type NativePurchasesPlugin = typeof import('@capgo/native-purchases').NativePurchases
+// Register the Capacitor proxy synchronously. It is a JavaScript Proxy whose
+// property trap also intercepts `then`; returning it from an async function or
+// Promise callback triggers thenable assimilation and can leave that promise
+// pending forever. Keep loadPlugin() synchronous and never await its result.
+type NativePurchasesPlugin = NativePurchasesApi
+const NativePurchases = registerPlugin<NativePurchasesPlugin>('NativePurchases')
+const IN_APP_PRODUCT_TYPE = 'inapp' as PurchaseType
 
-let pluginPromise: Promise<NativePurchasesPlugin | null> | null = null
-
-async function loadPlugin(): Promise<NativePurchasesPlugin | null> {
-  if (!isAndroidApp()) return null
-  pluginPromise ??= import('@capgo/native-purchases')
-    .then((module) => module.NativePurchases)
-    .catch(() => null)
-  return pluginPromise
+function loadPlugin(): NativePurchasesPlugin | null {
+  return isAndroidApp() ? NativePurchases : null
 }
 
 /** Localised Play prices for the plans that have a Play product, keyed by plan id. */
 export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>> {
   const prices = new Map<string, string>()
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return prices
   const withProducts = plans.filter((plan) => plan.playProductId)
   if (withProducts.length === 0) return prices
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
     const { products } = await NativePurchases.getProducts({
       productIdentifiers: withProducts.map((plan) => plan.playProductId as string),
-      productType: PURCHASE_TYPE.INAPP,
+      productType: IN_APP_PRODUCT_TYPE,
     })
     for (const product of products) {
       const plan = withProducts.find((candidate) => candidate.playProductId === product.identifier)
@@ -87,47 +91,60 @@ async function invokeVerify(body: Record<string, unknown>): Promise<Record<strin
  * Consumable one-time passes: the server consumes the token after granting,
  * so the same pass can be bought again (renewal) later.
  */
-export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string): Promise<PlayPurchaseOutcome> {
-  const NativePurchases = await loadPlugin()
+export async function buyPlanWithGooglePlay(
+  plan: Plan,
+  appAccountToken?: string,
+): Promise<PlayPurchaseOutcome> {
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return { ok: false, error: 'Google Play Billing is available in the Android app only.' }
   if (!plan.playProductId) {
     return { ok: false, error: 'This plan is not available on Google Play yet. Please try another plan or contact support.' }
   }
+  let transaction: Awaited<ReturnType<typeof NativePurchases.purchaseProduct>>
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
-    const supported = await NativePurchases.isBillingSupported()
-    if (!supported.isBillingSupported) {
-      return { ok: false, error: 'Google Play Billing is not available on this device.' }
-    }
-    const transaction = await NativePurchases.purchaseProduct({
+    // purchaseProduct performs its own BillingClient connection and reports
+    // concrete setup failures. Avoid the separate isBillingSupported preflight:
+    // it opens a second client and can hang before the real purchase path starts.
+    transaction = await NativePurchases.purchaseProduct({
       productIdentifier: plan.playProductId,
-      productType: PURCHASE_TYPE.INAPP,
+      productType: IN_APP_PRODUCT_TYPE,
       isConsumable: true,
       autoAcknowledgePurchases: false,
       ...(appAccountToken ? { appAccountToken } : {}),
     })
-    if (transaction.purchaseState && transaction.purchaseState !== '1') {
-      return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
-    }
-    const purchaseToken = transaction.purchaseToken
-    if (!purchaseToken) return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
-
-    const result = await invokeVerify({
-      planId: plan.id,
-      productId: plan.playProductId,
-      purchaseToken,
-      orderId: transaction.transactionId,
-    })
-    if (result.ok !== true) {
-      return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
-    }
-    return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
   } catch (cause) {
     // Raw Play codes ("ITEM_UNAVAILABLE", "BILLING_UNAVAILABLE", ...) mean
     // nothing on a phone, and "check your connection" is wrong advice while the
     // products are still in review — storeMessages.ts decides the sentence.
     return { ok: false, error: billingErrorMessage(cause).message }
   }
+
+  if (transaction.purchaseState && transaction.purchaseState !== '1') {
+    return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
+  }
+  const purchaseToken = transaction.purchaseToken
+  if (!purchaseToken) {
+    return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
+  }
+
+  let result: Record<string, unknown>
+  try {
+    result = await invokeVerify({
+      planId: plan.id,
+      productId: plan.playProductId,
+      purchaseToken,
+      orderId: transaction.orderId,
+    })
+  } catch {
+    return {
+      ok: false,
+      error: 'Google Play returned a purchase, but server verification did not complete. Access remains inactive; do not buy again if Play lists this order.',
+    }
+  }
+  if (result.ok !== true) {
+    return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
+  }
+  return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
 }
 
 /**
@@ -136,11 +153,10 @@ export async function buyPlanWithGooglePlay(plan: Plan, appAccountToken?: string
  * from Play by design, so this only finds un-consumed ones.
  */
 export async function restorePlayPurchases(plans: Plan[]): Promise<{ restored: number }> {
-  const NativePurchases = await loadPlugin()
+  const NativePurchases = loadPlugin()
   if (!NativePurchases) return { restored: 0 }
   try {
-    const { PURCHASE_TYPE } = await import('@capgo/native-purchases')
-    const { purchases } = await NativePurchases.getPurchases({ productType: PURCHASE_TYPE.INAPP })
+    const { purchases } = await NativePurchases.getPurchases({ productType: IN_APP_PRODUCT_TYPE })
     let restored = 0
     for (const purchase of purchases ?? []) {
       if (!purchase.purchaseToken || (purchase.purchaseState && purchase.purchaseState !== '1')) continue
@@ -151,7 +167,7 @@ export async function restorePlayPurchases(plans: Plan[]): Promise<{ restored: n
           planId: plan.id,
           productId: plan.playProductId,
           purchaseToken: purchase.purchaseToken,
-          orderId: purchase.transactionId,
+          orderId: purchase.orderId,
         })
         if (result.ok === true) restored += 1
       } catch {

@@ -2,6 +2,80 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
+const billingPatch = await readFile(new URL('../patches/@capgo+native-purchases+8.9.6.patch', import.meta.url), 'utf8')
+assert.match(billingPatch, /Billing flow launch result:[\s\S]*?billingResult2\.getResponseCode\(\) != BillingClient\.BillingResponseCode\.OK[\s\S]*?call\.reject\(message, responseCode\)/,
+  'an immediate Play Billing launch failure rejects the purchase promise instead of leaving the UI spinning')
+assert.match(billingPatch, /catch \(RuntimeException e\)[\s\S]*?call\.reject\(message, "BILLING_OPERATION_FAILED"\)/,
+  'native billing runtime failures are returned to the app')
+assert.match(billingPatch, /Google Play checkout could not open[\s\S]*?call\.reject\(message, "BILLING_FLOW_FAILED"\)/,
+  'exceptions while launching Play UI reject the pending purchase')
+assert.match(billingPatch, /activity\.runOnUiThread\(\(\) -> \{[\s\S]*?billingClient\.launchBillingFlow\(activity, billingFlowParams\)/,
+  'Play Billing UI is launched on the Android activity thread')
+assert.match(billingPatch, /Google Play could not load this product:[\s\S]*?call\.reject\(message, responseCode\)/,
+  'product-query errors are surfaced instead of leaving checkout pending')
+assert.match(billingPatch, /Google Play checkout could not prepare the purchase:[\s\S]*?call\.reject\(message, "BILLING_PRODUCT_DETAILS_FAILED"\)/,
+  'native errors while preparing product details reject the purchase')
+assert.match(billingPatch, /getBillingDiagnostic[\s\S]*?lastBillingDiagnostic/,
+  'native billing stage is available to the app for troubleshooting')
+assert.match(billingPatch, /onPurchasesUpdated[\s\S]*?Play purchase callback received[\s\S]*?handlePurchase\(purchases\.get\(0\), purchaseCall\)/,
+  'the native purchase callback records its status before resolving the JavaScript purchase call')
+assert.match(billingPatch, /Play returned a pending purchase[\s\S]*?Play returned a non-purchased state/,
+  'native diagnostics distinguish pending and non-purchased callback states')
+assert.match(billingPatch, /case BillingClient\.BillingResponseCode\.OK:[\s\S]*?return "OK"/,
+  'successful response code zero is labelled OK instead of UNKNOWN_0')
+assert.match(billingPatch, /notifyListeners\("billingDiagnostic"/,
+  'native billing stages are streamed to the app before checkout resolves')
+assert.match(billingPatch, /Log\.i\(TAG, "Checkout diagnostic: " \+ stage\)/,
+  'a minimal billing breadcrumb is written to production Android bug reports without enabling verbose plugin logs')
+assert.match(billingPatch, /Checking Google Play Billing availability[\s\S]*?Google Play Billing availability check succeeded/,
+  'native diagnostics include the initial BillingClient availability check')
+assert.match(billingPatch, /Billing connected; requesting product details[\s\S]*?launchBillingFlow returned response/,
+  'native diagnostics identify the product query and launch stages')
+const playBillingSource = await readFile(new URL('../src/data/playBilling.ts', import.meta.url), 'utf8')
+assert.match(playBillingSource, /registerPlugin<NativePurchasesPlugin>\('NativePurchases'\)/,
+  'the Android billing proxy is registered synchronously')
+assert.ok(!playBillingSource.includes("import('@capgo/native-purchases')"),
+  'billing methods do not depend on a lazy native-purchases module import')
+assert.match(playBillingSource, /function loadPlugin\(\): NativePurchasesPlugin \| null/,
+  'the Capacitor plugin proxy is returned synchronously, not through a Promise')
+assert.ok(!playBillingSource.includes('await loadPlugin()') && !playBillingSource.includes('loadPlugin().then'),
+  'callers do not trigger Promise assimilation of the plugin proxy’s then property')
+const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
+assert.ok(!purchaseFlow.includes('onStage') && !purchaseFlow.includes('billing diagnostic'),
+  'purchase failures are not exposed as diagnostic stage messages')
+assert.ok(purchaseFlow.includes('server verification did not complete')
+  && purchaseFlow.includes('do not buy again'),
+  'users get a clear payment-safety message if server verification fails')
+assert.match(purchaseFlow, /orderId: transaction\.orderId/,
+  'verification cross-check receives the Google Play order ID, not the purchase token stored as transactionId')
+assert.ok(!purchaseFlow.includes('orderId: transaction.transactionId'),
+  'the purchase token is never mislabeled and sent as the Play order ID')
+const restoreFlow = playBillingSource.split('export async function restorePlayPurchases')[1] ?? ''
+assert.match(restoreFlow, /orderId: purchase\.orderId/,
+  'restore sends the native Google Play order ID for the same server-side cross-check')
+assert.ok(!restoreFlow.includes('orderId: purchase.transactionId'),
+  'restore never sends a purchase token as the Play order ID')
+assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
+  'the purchase flow invokes the native purchase method')
+assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
+  'checkout skips the extra BillingClient preflight that stalled before the purchase request')
+const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
+assert.ok(!plansScreenSource.toLowerCase().includes('diagnos'),
+  'the customer checkout UI does not expose diagnostic controls or status')
+assert.ok(!plansScreenSource.includes('Native callback:') && !plansScreenSource.includes('Native stage'),
+  'internal native billing stages are not shown to customers')
+const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// Never leave checkout locked')[0] ?? ''
+assert.match(checkoutFlow, /buyPlanWithGooglePlay\(selected, user\.id\)/,
+  'checkout directly starts the verified Google Play purchase flow')
+assert.ok(!checkoutFlow.includes('probePlayBillingBridge') && !checkoutFlow.includes('diagnos'),
+  'checkout does not block the purchase behind a troubleshooting preflight')
+const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
+assert.ok(timeoutBody, 'the Android checkout timeout remains bounded')
+assert.ok(timeoutBody.includes('do not pay again') && timeoutBody.includes('reopen Plans to restore'),
+  'a timeout gives customers safe, actionable guidance without internal diagnostic detail')
+assert.ok(!timeoutBody.toLowerCase().includes('diagnos'),
+  'timeout messages do not reveal internal diagnostic details')
+
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'
 
