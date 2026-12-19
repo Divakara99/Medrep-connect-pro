@@ -17,10 +17,7 @@ import { isAndroidApp } from '../data/platform'
 import { TermsPage } from './TermsPage'
 import { PlanInfoPage } from './PlanInfoPage'
 import { LegacyUpiPage } from './LegacyUpiPage'
-import { buyPlanWithGooglePlay, diagnosePlayBillingProduct, getPlayBillingDiagnostic, listenForPlayBillingDiagnostic, loadPlayPrices, probePlayBillingBridge, restorePlayPurchases } from '../data/playBilling'
-
-const PLAY_CHECKOUT_TIMEOUT_MESSAGE = 'Google Play did not return a checkout result. Check Play order history before retrying.'
-const NO_NATIVE_BILLING_DIAGNOSTIC = 'No Google Play checkout has been attempted in this app session.'
+import { buyPlanWithGooglePlay, loadPlayPrices, restorePlayPurchases } from '../data/playBilling'
 
 /** One labelled line inside a receipt. */
 function ReceiptField({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
@@ -67,15 +64,6 @@ export function PlansScreen({
   const [closeAsk, setCloseAsk] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [billingStage, setBillingStage] = useState<string | null>(null)
-  const [billingStageIsNative, setBillingStageIsNative] = useState(false)
-  const [lastNativeBillingStage, setLastNativeBillingStage] = useState<string | null>(null)
-  const [nativeCallbackStatus, setNativeCallbackStatus] = useState<string | null>(null)
-  const [playDiagnostic, setPlayDiagnostic] = useState<string | null>(null)
-  const [checkingPlayDiagnostic, setCheckingPlayDiagnostic] = useState(false)
-  const nativeBillingStageRef = useRef<string | null>(null)
-  const checkoutTimedOutRef = useRef(false)
-  const playCheckoutActiveRef = useRef(false)
   const [success, setSuccess] = useState(false)
   const [confirmedUntil, setConfirmedUntil] = useState<string | null>(null)
   const [verificationPending, setVerificationPending] = useState(false)
@@ -92,21 +80,6 @@ export function PlansScreen({
   const checkoutPlanId = useRef<string | null>(null)
   const unlocked = isSubscribed(user)
   const activeUntil = user.subscribedUntil ? new Date(user.subscribedUntil).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : null
-
-  function recordNativeBillingStage(stage: string) {
-    nativeBillingStageRef.current = stage
-    setLastNativeBillingStage(stage)
-    setNativeCallbackStatus('The native plugin emitted a billing diagnostic.')
-    setBillingStage(stage)
-    setBillingStageIsNative(true)
-    if (checkoutTimedOutRef.current) {
-      setError(`${PLAY_CHECKOUT_TIMEOUT_MESSAGE} Billing diagnostic: ${stage}`)
-    }
-  }
-
-  useEffect(() => () => {
-    playCheckoutActiveRef.current = false
-  }, [])
 
   /** Expiry date of a plan, in the same wording the Account page uses. */
   const when = (ms: number) => new Date(ms).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
@@ -190,32 +163,21 @@ export function PlansScreen({
       setCloseAsk(true)
       return
     }
-    playCheckoutActiveRef.current = false
     setShowCheckout(false)
   }
 
   function forceClose() {
-    playCheckoutActiveRef.current = false
     setCloseAsk(false)
     setProcessing(false)
     setShowCheckout(false)
   }
 
   function openCheckout(plan: Plan) {
-    playCheckoutActiveRef.current = false
-    nativeBillingStageRef.current = null
-    checkoutTimedOutRef.current = false
-    setBillingStage(null)
-    setBillingStageIsNative(false)
-    setLastNativeBillingStage(null)
-    setNativeCallbackStatus(null)
     setCloseAsk(false)
     setProcessing(false)
     setSelectedId(plan.id)
     checkoutPlanId.current = plan.id
     setError(null)
-    setPlayDiagnostic(null)
-    setCheckingPlayDiagnostic(false)
     setSuccess(false)
     setConfirmedUntil(null)
     setVerificationPending(false)
@@ -295,66 +257,13 @@ export function PlansScreen({
     }
   }
 
-  /** Read-only Play setup check. This never calls purchaseProduct. */
-  async function runPlayDiagnostic() {
-    if (!selected.playProductId || checkingPlayDiagnostic || processing) return
-    setCheckingPlayDiagnostic(true)
-    setPlayDiagnostic(null)
-    try {
-      setPlayDiagnostic(await diagnosePlayBillingProduct(selected.playProductId))
-    } catch (cause) {
-      setPlayDiagnostic(cause instanceof Error ? cause.message : 'The read-only Google Play check failed. No purchase was started.')
-    } finally {
-      setCheckingPlayDiagnostic(false)
-    }
-  }
-
   /** Google Play purchase (Android app only), verified server-side. */
   async function startPlayCheckout() {
     setProcessing(true)
     setError(null)
     setVerificationPending(false)
-    nativeBillingStageRef.current = null
-    setLastNativeBillingStage(null)
-    setNativeCallbackStatus(null)
-    checkoutTimedOutRef.current = false
-    setBillingStage('App is starting the native Google Play purchase flow.')
-    setBillingStageIsNative(false)
-    playCheckoutActiveRef.current = true
-    let diagnosticListener: Awaited<ReturnType<typeof listenForPlayBillingDiagnostic>> = null
     try {
-      setBillingStage('Checking the native Google Play bridge. No purchase has started.')
-      const pluginVersion = await probePlayBillingBridge()
-      setBillingStage(`Native purchases plugin ${pluginVersion} responded; preparing checkout diagnostics.`)
-
-      // Listen before opening the Play sheet so an asynchronous purchase update
-      // cannot be lost. This event reports native callback stages; it does not
-      // create another BillingClient or initiate a purchase.
-      diagnosticListener = await listenForPlayBillingDiagnostic((stage) => {
-        if (playCheckoutActiveRef.current) recordNativeBillingStage(stage)
-      })
-      setNativeCallbackStatus(diagnosticListener
-        ? 'Native callback listener attached; waiting for Play events.'
-        : 'Native callback listener did not attach; native callback details may be unavailable.')
-      if (!diagnosticListener) {
-        setBillingStage('Callback diagnostics unavailable; continuing with purchase and server verification.')
-      }
-
-      setBillingStage('App is calling the native Google Play purchase method.')
-      // Keep a one-time read-back as a fallback for builds that lack the
-      // diagnostic event. It never starts a purchase.
-      window.setTimeout(() => {
-        if (!playCheckoutActiveRef.current || nativeBillingStageRef.current) return
-        void getPlayBillingDiagnostic().then((diagnostic) => {
-          if (playCheckoutActiveRef.current && diagnostic && diagnostic !== NO_NATIVE_BILLING_DIAGNOSTIC) {
-            recordNativeBillingStage(diagnostic)
-          }
-        })
-      }, 1_000)
-      const outcome = await buyPlanWithGooglePlay(selected, user.id, (stage) => {
-        setBillingStage(stage)
-        setBillingStageIsNative(false)
-      })
+      const outcome = await buyPlanWithGooglePlay(selected, user.id)
       if (!outcome.ok) {
         if (outcome.pending) setVerificationPending(true)
         setError(outcome.error)
@@ -371,26 +280,17 @@ export function PlansScreen({
     } catch (playError) {
       setError(playError instanceof Error ? playError.message : 'Google Play purchase failed.')
     } finally {
-      playCheckoutActiveRef.current = false
-      if (diagnosticListener) void diagnosticListener.remove().catch(() => undefined)
       setProcessing(false)
     }
   }
 
-  // Native checkout events and JavaScript/server stages are surfaced separately
-  // so the last confirmed handoff is visible if a purchase is interrupted.
+  // Never leave checkout locked if Play does not return. Reopening Plans
+  // automatically retries restoration; the user is warned not to pay twice.
   useEffect(() => {
     if (!inApp || !processing) return
     const timer = window.setTimeout(() => {
-      checkoutTimedOutRef.current = true
-      const nativeStage = nativeBillingStageRef.current
       setProcessing(false)
-      setError(nativeStage
-        ? `${PLAY_CHECKOUT_TIMEOUT_MESSAGE} Billing diagnostic: ${nativeStage}`
-        : `${PLAY_CHECKOUT_TIMEOUT_MESSAGE} Billing diagnostic: no native status reached the app.`)
-      void getPlayBillingDiagnostic().then((diagnostic) => {
-        if (diagnostic && diagnostic !== NO_NATIVE_BILLING_DIAGNOSTIC) recordNativeBillingStage(diagnostic)
-      })
+      setError('Google Play has not returned a result yet. If you completed payment, do not pay again; reopen Plans to restore your purchase.')
     }, 180_000)
     return () => window.clearTimeout(timer)
   }, [inApp, processing])
@@ -721,15 +621,7 @@ export function PlansScreen({
 
             {inApp && !verificationPending && (
               <>
-                <Button variant="secondary" className="w-full" onClick={() => { void runPlayDiagnostic() }} disabled={processing || checkingPlayDiagnostic}>
-                  {checkingPlayDiagnostic ? 'Checking Google Play setup…' : 'Check Google Play setup — no purchase'}
-                </Button>
-                {playDiagnostic && (
-                  <p role="status" aria-live="polite" className="rounded-lg bg-blue-50 text-blue-950 text-xs px-3 py-2 ring-1 ring-blue-200">
-                    {playDiagnostic}
-                  </p>
-                )}
-                <Button className="w-full" onClick={() => { void startPlayCheckout() }} disabled={processing || checkingPlayDiagnostic}>
+                <Button className="w-full" onClick={() => { void startPlayCheckout() }} disabled={processing}>
                   {processing ? 'Opening Google Play…' : `Buy ${selected.days}-day pass with Google Play`}
                 </Button>
                 <p className="text-xs text-slate-700 text-center">Google Play charges the payment method on your Play account. This is a one-time pass — it does not renew by itself.</p>
@@ -764,16 +656,6 @@ export function PlansScreen({
             )}
 
             {error && <div role="alert" className="rounded-lg bg-red-50 text-red-900 text-sm font-medium px-3 py-2 ring-1 ring-red-300">{error}</div>}
-            {inApp && (billingStage || nativeCallbackStatus) && (
-              <div role="status" aria-live="polite" className="rounded-lg bg-blue-50 text-blue-950 text-xs px-3 py-2 ring-1 ring-blue-200 space-y-1">
-                {nativeCallbackStatus && (
-                  <p><span className="font-bold">Native callback:</span> {lastNativeBillingStage ?? nativeCallbackStatus}</p>
-                )}
-                {billingStage && (
-                  <p><span className="font-bold">{billingStageIsNative ? 'Native stage' : 'App status'}:</span> {billingStage}</p>
-                )}
-              </div>
-            )}
             {inApp ? (
               <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-800 space-y-1">
                 <p>1. Check the plan and price, then tap Buy.</p>

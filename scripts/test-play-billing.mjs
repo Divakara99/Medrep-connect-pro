@@ -40,29 +40,12 @@ assert.match(playBillingSource, /function loadPlugin\(\): NativePurchasesPlugin 
   'the Capacitor plugin proxy is returned synchronously, not through a Promise')
 assert.ok(!playBillingSource.includes('await loadPlugin()') && !playBillingSource.includes('loadPlugin().then'),
   'callers do not trigger Promise assimilation of the plugin proxy’s then property')
-assert.match(playBillingSource, /getPlayBillingDiagnostic[\s\S]*?getBillingDiagnostic/,
-  'the app safely reads the native billing diagnostic')
-assert.match(playBillingSource, /probePlayBillingBridge[\s\S]*?Promise\.race[\s\S]*?No purchase was started/,
-  'the app performs a time-bounded, read-only bridge probe before any purchase call')
-assert.match(playBillingSource, /probePlayBillingBridge\(timeoutMs = 8_000\)[\s\S]*?getPluginVersion\(\)/,
-  'the safe bridge probe uses the plugin library’s existing version method')
-assert.match(playBillingSource, /probePlayBillingBridge\(timeoutMs = 8_000\)/,
-  'a stalled native bridge probe fails closed within eight seconds')
-const readOnlyDiagnostic = playBillingSource.split('export async function diagnosePlayBillingProduct')[1]?.split('export async function probePlayBillingBridge')[0] ?? ''
-assert.ok(readOnlyDiagnostic.includes('getPluginVersion()') && readOnlyDiagnostic.includes('getProducts('),
-  'the no-purchase diagnostic checks native bridge dispatch and Play product lookup')
-assert.ok(!readOnlyDiagnostic.includes('purchaseProduct('),
-  'the read-only diagnostic cannot launch a purchase')
-assert.match(readOnlyDiagnostic, /No purchase was started/,
-  'diagnostic results explicitly state that no purchase started')
-assert.ok(playBillingSource.includes("addListener('billingDiagnostic'") && playBillingSource.includes('PlayBillingDiagnosticListener'),
-  'the app subscribes to native callback diagnostics without exposing purchase tokens')
 const purchaseFlow = playBillingSource.split('export async function buyPlanWithGooglePlay')[1]?.split('export async function restorePlayPurchases')[0] ?? ''
-assert.match(purchaseFlow, /native purchase result reached the app[\s\S]*?Submitting the purchase token for server verification[\s\S]*?server did not confirm the purchase|server verified the purchase/,
-  'JavaScript exposes the handoff from native purchase result to server verification outcome')
-assert.ok(purchaseFlow.includes('native purchase call failed before a purchase result reached the app')
-  && purchaseFlow.includes('server verification request failed before activation'),
-  'native checkout failures are distinguished from server verification failures')
+assert.ok(!purchaseFlow.includes('onStage') && !purchaseFlow.includes('billing diagnostic'),
+  'purchase failures are not exposed as diagnostic stage messages')
+assert.ok(purchaseFlow.includes('server verification did not complete')
+  && purchaseFlow.includes('do not buy again'),
+  'users get a clear payment-safety message if server verification fails')
 assert.match(purchaseFlow, /orderId: transaction\.orderId/,
   'verification cross-check receives the Google Play order ID, not the purchase token stored as transactionId')
 assert.ok(!purchaseFlow.includes('orderId: transaction.transactionId'),
@@ -77,31 +60,21 @@ assert.ok(purchaseFlow.includes('NativePurchases.purchaseProduct('),
 assert.ok(!purchaseFlow.includes('NativePurchases.isBillingSupported('),
   'checkout skips the extra BillingClient preflight that stalled before the purchase request')
 const plansScreenSource = await readFile(new URL('../src/screens/PlansScreen.tsx', import.meta.url), 'utf8')
-assert.match(plansScreenSource, /Native callback:[\s\S]*?Native stage[\s\S]*?App status/,
-  'native callback evidence stays visible separately from JavaScript and server stages')
-assert.ok(plansScreenSource.includes('Check Google Play setup — no purchase') && plansScreenSource.includes('void runPlayDiagnostic()'),
-  'the checkout sheet offers a separate read-only diagnostics action')
-assert.match(plansScreenSource, /diagnosePlayBillingProduct\(selected\.playProductId\)/,
-  'the diagnostics action checks the selected plan product without starting checkout')
-assert.ok(plansScreenSource.includes('listenForPlayBillingDiagnostic') && plansScreenSource.includes('recordNativeBillingStage(stage)'),
-  'checkout subscribes to native callback stages before opening the Play purchase sheet')
-assert.match(plansScreenSource, /App is calling the native Google Play purchase method/,
-  'the app distinguishes the native purchase invocation from listener setup')
-const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// Native checkout events')[0] ?? ''
-assert.ok(checkoutFlow.indexOf('await probePlayBillingBridge()') < checkoutFlow.indexOf('await buyPlanWithGooglePlay('),
-  'a read-only native bridge probe must succeed before checkout can invoke Play')
-assert.match(checkoutFlow, /No purchase has started/,
-  'the UI makes clear that the native bridge check itself cannot charge the user')
-assert.ok(checkoutFlow.indexOf('await listenForPlayBillingDiagnostic(') < checkoutFlow.indexOf('await buyPlanWithGooglePlay('),
-  'the callback event listener is registered before the purchase starts')
-assert.match(checkoutFlow, /getPlayBillingDiagnostic\(\)/,
-  'the app retains a native-state read-back fallback after checkout starts')
-assert.match(plansScreenSource, /no native status reached the app/,
-  'the timeout distinguishes a missing native callback from a known billing stage')
+assert.ok(!plansScreenSource.toLowerCase().includes('diagnos'),
+  'the customer checkout UI does not expose diagnostic controls or status')
+assert.ok(!plansScreenSource.includes('Native callback:') && !plansScreenSource.includes('Native stage'),
+  'internal native billing stages are not shown to customers')
+const checkoutFlow = plansScreenSource.split('async function startPlayCheckout()')[1]?.split('// Never leave checkout locked')[0] ?? ''
+assert.match(checkoutFlow, /buyPlanWithGooglePlay\(selected, user\.id\)/,
+  'checkout directly starts the verified Google Play purchase flow')
+assert.ok(!checkoutFlow.includes('probePlayBillingBridge') && !checkoutFlow.includes('diagnos'),
+  'checkout does not block the purchase behind a troubleshooting preflight')
 const timeoutBody = plansScreenSource.match(/const timer = window\.setTimeout\(\(\) => \{([\s\S]*?)\}, 180_000\)/)?.[1]
-assert.ok(timeoutBody, 'the Android checkout timeout is present')
-assert.ok(timeoutBody.indexOf('setProcessing(false)') < timeoutBody.indexOf('getPlayBillingDiagnostic()'),
-  'checkout recovery is not blocked by a stalled diagnostic bridge call')
+assert.ok(timeoutBody, 'the Android checkout timeout remains bounded')
+assert.ok(timeoutBody.includes('do not pay again') && timeoutBody.includes('reopen Plans to restore'),
+  'a timeout gives customers safe, actionable guidance without internal diagnostic detail')
+assert.ok(!timeoutBody.toLowerCase().includes('diagnos'),
+  'timeout messages do not reveal internal diagnostic details')
 
 const db = new PGlite()
 const userId = '33333333-3333-4333-8333-333333333333'

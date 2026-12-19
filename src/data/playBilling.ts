@@ -61,144 +61,6 @@ export async function loadPlayPrices(plans: Plan[]): Promise<Map<string, string>
   return prices
 }
 
-/** Read the native billing stage for on-screen troubleshooting after a timeout. */
-export async function getPlayBillingDiagnostic(): Promise<string | null> {
-  const NativePurchases = loadPlugin()
-  if (!NativePurchases) return null
-  try {
-    const plugin = NativePurchases as NativePurchasesPlugin & {
-      getBillingDiagnostic?: () => Promise<{ stage?: string }>
-    }
-    if (typeof plugin.getBillingDiagnostic !== 'function') return null
-    const result = await plugin.getBillingDiagnostic()
-    return typeof result?.stage === 'string' ? result.stage : null
-  } catch {
-    return null
-  }
-}
-
-export type PlayBillingDiagnosticListener = { remove: () => Promise<void> }
-
-/**
- * Subscribe to native billing stages before checkout starts. The native plugin
- * emits the asynchronous Play callback and purchase-result stages here, which
- * lets us distinguish "launchBillingFlow returned OK" from an actual purchase
- * callback and from the JavaScript/server verification steps that follow.
- */
-export async function listenForPlayBillingDiagnostic(
-  onStage: (stage: string) => void,
-  timeoutMs = 5_000,
-): Promise<PlayBillingDiagnosticListener | null> {
-  const NativePurchases = loadPlugin()
-  if (!NativePurchases) return null
-  const plugin = NativePurchases as unknown as {
-    addListener?: (
-      eventName: 'billingDiagnostic',
-      listener: (event: { stage?: unknown }) => void,
-    ) => Promise<PlayBillingDiagnosticListener>
-  }
-  if (typeof plugin.addListener !== 'function') return null
-
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let expired = false
-  const registration = plugin.addListener('billingDiagnostic', (event) => {
-    if (typeof event?.stage !== 'string') return
-    try {
-      onStage(event.stage)
-    } catch {
-      // Diagnostics must never interrupt the purchase callback.
-    }
-  }).then((listener) => {
-    if (expired) {
-      void listener.remove().catch(() => undefined)
-      return null
-    }
-    return listener
-  }).catch(() => null)
-
-  const listener = await Promise.race([
-    registration,
-    new Promise<null>((resolve) => {
-      timer = setTimeout(() => {
-        expired = true
-        resolve(null)
-      }, timeoutMs)
-    }),
-  ])
-  if (timer) clearTimeout(timer)
-  if (!listener) expired = true
-  return listener
-}
-
-/**
- * Read-only Google Play diagnostics for one configured in-app product.
- * This checks native plugin dispatch and Play product lookup, but never invokes
- * purchaseProduct, so it cannot open a payment sheet or charge the user.
- */
-export async function diagnosePlayBillingProduct(productIdentifier: string, timeoutMs = 20_000): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let stage = 'checking the native purchases plugin bridge'
-  const diagnostic = (async () => {
-    const NativePurchases = loadPlugin()
-    if (!NativePurchases) return 'The native purchases plugin is unavailable in this app.'
-
-    stage = 'calling the native plugin version method'
-    const versionResult = await NativePurchases.getPluginVersion()
-    const version = typeof versionResult?.version === 'string' ? versionResult.version : 'unknown'
-
-    stage = `querying Google Play for product ${productIdentifier}`
-    const { products } = await NativePurchases.getProducts({
-      productIdentifiers: [productIdentifier],
-      productType: IN_APP_PRODUCT_TYPE,
-    })
-    const product = products.find((candidate) => candidate.identifier === productIdentifier)
-    if (product) {
-      return `Native plugin ${version} answered; Google Play returned this product${product.priceString ? ` at ${product.priceString}` : ''}. No purchase was started.`
-    }
-    return `Native plugin ${version} answered, but Google Play returned no details for this product (${products.length} product(s) returned). No purchase was started.`
-  })()
-
-  try {
-    return await Promise.race([
-      diagnostic.catch((cause: unknown) => {
-        const error = cause as Error & { code?: unknown }
-        const code = error && typeof error.code === 'string' ? ` [${error.code}]` : ''
-        const message = error instanceof Error && error.message ? error.message : 'unknown native error'
-        return `Read-only check failed while ${stage}${code}: ${message.slice(0, 240)}. No purchase was started.`
-      }),
-      new Promise<string>((resolve) => {
-        timer = setTimeout(() => resolve(`Read-only check timed out while ${stage} after ${timeoutMs / 1000} seconds. No purchase was started.`), timeoutMs)
-      }),
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-}
-
-/**
- * Verify the Capacitor-to-Android purchases bridge before invoking checkout.
- * This is a read-only native call; if it cannot return, no purchase is started.
- */
-export async function probePlayBillingBridge(timeoutMs = 8_000): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const NativePurchases = loadPlugin()
-  const pluginVersion = await Promise.race([
-    NativePurchases
-      ? NativePurchases.getPluginVersion()
-        .then((result) => typeof result?.version === 'string' && result.version ? result.version : null)
-        .catch(() => null)
-      : Promise.resolve(null),
-    new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs)
-    }),
-  ])
-  if (timer) clearTimeout(timer)
-  if (!pluginVersion) {
-    throw new Error('The Android Google Play plugin did not answer its safe version check. No purchase was started; do not retry checkout until the app is updated.')
-  }
-  return pluginVersion
-}
-
 export type PlayPurchaseOutcome =
   | { ok: true; expiresAt?: string }
   | { ok: false; error: string; pending?: boolean }
@@ -232,7 +94,6 @@ async function invokeVerify(body: Record<string, unknown>): Promise<Record<strin
 export async function buyPlanWithGooglePlay(
   plan: Plan,
   appAccountToken?: string,
-  onStage?: (stage: string) => void,
 ): Promise<PlayPurchaseOutcome> {
   const NativePurchases = loadPlugin()
   if (!NativePurchases) return { ok: false, error: 'Google Play Billing is available in the Android app only.' }
@@ -252,25 +113,20 @@ export async function buyPlanWithGooglePlay(
       ...(appAccountToken ? { appAccountToken } : {}),
     })
   } catch (cause) {
-    onStage?.('The native purchase call failed before a purchase result reached the app.')
     // Raw Play codes ("ITEM_UNAVAILABLE", "BILLING_UNAVAILABLE", ...) mean
     // nothing on a phone, and "check your connection" is wrong advice while the
     // products are still in review — storeMessages.ts decides the sentence.
     return { ok: false, error: billingErrorMessage(cause).message }
   }
 
-  onStage?.('The native purchase result reached the app.')
   if (transaction.purchaseState && transaction.purchaseState !== '1') {
-    onStage?.('Google Play returned a pending purchase; server verification has not started.')
     return { ok: false, pending: true, error: 'Your payment is pending in Google Play. Access starts once Google confirms it — reopen the app to finish.' }
   }
   const purchaseToken = transaction.purchaseToken
   if (!purchaseToken) {
-    onStage?.('The native result contained no purchase token; server verification has not started.')
     return { ok: false, error: 'Google Play did not return a purchase token. If you were charged, reopen the app to restore.' }
   }
 
-  onStage?.('Submitting the purchase token for server verification.')
   let result: Record<string, unknown>
   try {
     result = await invokeVerify({
@@ -280,17 +136,14 @@ export async function buyPlanWithGooglePlay(
       orderId: transaction.orderId,
     })
   } catch {
-    onStage?.('The native result reached the app, but the server verification request failed before activation.')
     return {
       ok: false,
       error: 'Google Play returned a purchase, but server verification did not complete. Access remains inactive; do not buy again if Play lists this order.',
     }
   }
   if (result.ok !== true) {
-    onStage?.('The server did not confirm the purchase; access remains inactive.')
     return { ok: false, error: typeof result.message === 'string' ? result.message : 'The purchase could not be verified yet.' }
   }
-  onStage?.('The server verified the purchase and confirmed activation.')
   return { ok: true, expiresAt: typeof result.expiresAt === 'string' ? result.expiresAt : undefined }
 }
 

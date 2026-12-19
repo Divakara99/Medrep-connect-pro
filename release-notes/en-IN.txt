@@ -1,15 +1,1 @@
-Fixed Google Play pass checkout: server-verified purchases now activate correctly.
-
-Fixed Android billing bridge startup: the native plugin proxy is no longer returned through a Promise.
-A bounded, read-only check confirms the native purchases plugin answers before checkout proceeds.
-Checkout no longer queues a separate diagnostic event-listener bridge call before purchase; native status is read back afterward.
-Added a minimal native billing breadcrumb to Android system reports so a stalled Play checkout can be diagnosed without a computer.
-Checkout diagnostics now register asynchronously so listener startup cannot block Google Play checkout.
-Checkout now starts the native purchase flow directly, skipping a separate BillingClient preflight that can stall.
-Checkout now streams native billing diagnostics to the screen, including the status reached before a timeout.
-Checkout timeout now recovers immediately and shows native billing diagnostics when available.
-Google Play checkout now launches on the Android UI thread and reports setup or product errors.
-Google Play checkout now reports errors if it cannot open the payment sheet.
-Added a quick refresh button for job seekers, administrators and vacancy teams.
-Improved sign-in persistence when reopening the app.
-Vacancy details show the hiring manager’s email only when provided; your admin email is not a fallback.
+Fixed Google Play pass checkout so verified purchases activate correctly.
