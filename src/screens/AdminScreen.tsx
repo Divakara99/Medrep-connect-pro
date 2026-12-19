@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useBackHandler } from '../components/useBackHandler'
 import { VacancyForm } from '../components/VacancyForm'
 import { BulkVacancyUpload } from '../components/BulkVacancyUpload'
+import { VacancySuggestionReview } from '../components/VacancySuggestionReview'
 import { VacancyTeamAdmin } from '../components/VacancyTeamAdmin'
 import { Wordmark } from '../components/Logo'
 import { CREATOR } from '../data/creator'
@@ -13,6 +14,7 @@ import {
   CATEGORIES,
   rolePositionLabel,
   deleteJob,
+  repostJob,
   getJobs,
   getLegacyJobs,
   importLegacyJobs,
@@ -493,6 +495,7 @@ function VacanciesTab({ onMutate, onNotice }: {
   const [city, setCity] = useState('all')
   const [filterCategory, setFilterCategory] = useState('all')
   const [fillFilter, setFillFilter] = useState<'all' | 'unasked' | 'asked' | 'open' | 'filled'>('all')
+  const [expiryFilter, setExpiryFilter] = useState<'active' | 'expired' | 'all'>('active')
   const now = useCurrentTime()
   const [askingId, setAskingId] = useState<string | null>(null)
   // What the table shows: the same rows the server returned, narrowed by the
@@ -507,14 +510,17 @@ function VacanciesTab({ onMutate, onNotice }: {
       if (text && !`${job.title} ${job.company} ${job.location} ${rolePositionLabel(job)} ${job.manager ?? ''} ${job.postedBy ?? ''}`.toLowerCase().includes(text)) return false
       if (city !== 'all' && job.location !== city) return false
       if (filterCategory !== 'all' && job.category !== filterCategory) return false
+      const isExpired = job.status === 'expired' || (job.expiresAt ? new Date(job.expiresAt).getTime() <= now : false)
+      if (expiryFilter === 'active' && isExpired) return false
+      if (expiryFilter === 'expired' && !isExpired) return false
       if (fillFilter === 'unasked' && fillCheckState(job.fillCheck) !== 'none') return false
       if (fillFilter === 'asked' && !fillCheckWaiting(job.fillCheck)) return false
       if (fillFilter === 'open' && fillCheckState(job.fillCheck) !== 'open') return false
       if (fillFilter === 'filled' && fillCheckState(job.fillCheck) !== 'filled') return false
       return true
     })
-  }, [jobs, query, city, filterCategory, fillFilter])
-  const filtersActive = Boolean(query.trim()) || city !== 'all' || filterCategory !== 'all' || fillFilter !== 'all'
+  }, [jobs, query, city, filterCategory, fillFilter, expiryFilter, now])
+  const filtersActive = Boolean(query.trim()) || city !== 'all' || filterCategory !== 'all' || fillFilter !== 'all' || expiryFilter !== 'active'
   const waitingCount = jobs.filter((job) => fillCheckWaiting(job.fillCheck)).length
   const filledCount = jobs.filter((job) => fillCheckState(job.fillCheck) === 'filled').length
 
@@ -757,6 +763,7 @@ function VacanciesTab({ onMutate, onNotice }: {
         </div>
       </div>
       <BulkVacancyUpload onComplete={onBulkComplete} />
+      <VacancySuggestionReview onPublished={async () => { await reload(); onMutate() }} />
       {/* Filters: find one vacancy without scrolling the whole catalogue, and
           see at a glance which ones are waiting for an answer. */}
       <Card className="space-y-2 p-3">
@@ -782,6 +789,11 @@ function VacanciesTab({ onMutate, onNotice }: {
             <option value="all">All Role/Positions</option>
             {CATEGORIES.filter((option) => option !== 'All').map((option) => <option key={option} value={option}>{option}</option>)}
           </Select>
+          <Select aria-label="Filter by vacancy expiry" className="w-auto text-sm" value={expiryFilter} onChange={(event) => setExpiryFilter(event.target.value as typeof expiryFilter)}>
+            <option value="active">Active vacancies</option>
+            <option value="expired">Expired vacancies</option>
+            <option value="all">All vacancies</option>
+          </Select>
           <Select
             aria-label="Filter by filled status"
             className="w-auto text-sm"
@@ -798,7 +810,7 @@ function VacanciesTab({ onMutate, onNotice }: {
             <Button
               variant="ghost"
               className="px-3 py-1.5 text-xs"
-              onClick={() => { setQuery(''); setCity('all'); setFilterCategory('all'); setFillFilter('all') }}
+              onClick={() => { setQuery(''); setCity('all'); setFilterCategory('all'); setFillFilter('all'); setExpiryFilter('active') }}
             >
               Clear filters
             </Button>
@@ -845,6 +857,7 @@ function VacanciesTab({ onMutate, onNotice }: {
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-bold text-slate-900">{j.title}</span>
                   {j.pinned && <Badge color="amber">★ Pinned</Badge>}
+                  {(j.status === 'expired' || (j.expiresAt ? new Date(j.expiresAt).getTime() <= now : false)) && <Badge color="red">Expired</Badge>}
                 </div>
                 <div className="truncate text-xs text-slate-500">
                   {j.company}
@@ -875,7 +888,12 @@ function VacanciesTab({ onMutate, onNotice }: {
                 <Badge color="brand">{rolePositionLabel(j)}</Badge>
               </div>
               <div className="hidden text-xs font-medium text-slate-500 sm:block">{postedOn(j.postedAt)}</div>
-              <div className="mt-2.5 flex items-center gap-1.5 sm:mt-0 sm:justify-end">
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:mt-0 sm:justify-end">
+                {(j.status === 'expired' || (j.expiresAt ? new Date(j.expiresAt).getTime() <= now : false)) && (
+                  <Button variant="accent" className="px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => { void change(() => repostJob(j.id), () => onNotice(`“${j.title}” reposted for 21 days.`)) }}>
+                    ↻ Repost 21 days
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   className="px-2.5 py-1.5 text-xs"

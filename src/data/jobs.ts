@@ -52,9 +52,13 @@ export type Job = {
   jobUnlocked?: boolean
   jobUnlockExpiresAt?: string | null
   manager?: string
+  managerDesignation?: string
   contact?: string
   managerAltPhone?: string // optional local 10-digit Indian mobile, shown with a +91 prefix
   managerEmail?: string
+  status?: 'active' | 'expired' | 'draft'
+  expiresAt?: string
+  sourceType?: 'manual' | 'whatsapp_text' | 'flyer_image' | 'csv_bulk' | 'document_upload'
   location: string
   hq?: string
   division?: string
@@ -122,6 +126,11 @@ function parseJob(value: unknown): Job | null {
     jobUnlocked: row.jobUnlocked === true,
     jobUnlockExpiresAt: typeof row.jobUnlockExpiresAt === 'string' ? row.jobUnlockExpiresAt : undefined,
     manager: typeof row.manager === 'string' ? row.manager : undefined,
+    managerDesignation: typeof row.managerDesignation === 'string' ? row.managerDesignation : undefined,
+    status: row.status === 'expired' || row.status === 'draft' ? row.status : 'active',
+    expiresAt: typeof row.expiresAt === 'string' ? row.expiresAt : undefined,
+    sourceType: ['manual', 'whatsapp_text', 'flyer_image', 'csv_bulk', 'document_upload'].includes(String(row.sourceType))
+      ? row.sourceType as Job['sourceType'] : 'manual',
     contact: typeof row.contact === 'string' ? row.contact : undefined,
     managerAltPhone: typeof row.managerAltPhone === 'string' ? row.managerAltPhone : undefined,
     managerEmail: typeof row.managerEmail === 'string' ? row.managerEmail : undefined,
@@ -167,11 +176,14 @@ export async function loadVisibleJobs(): Promise<Job[]> {
 
 export async function loadAdminJobs(): Promise<Job[]> {
   const request = generation
-  const { data, error } = await supabase.from('vacancies').select('id,data').order('synced_at', { ascending: false }).limit(500)
+  const { data, error } = await supabase.from('vacancies').select('id,data,status,expires_at,source_type,cleaned_phone').order('synced_at', { ascending: false }).limit(500)
   if (error) throw new Error('Cannot load vacancies. Verify the admin role and run schema.sql.')
-  const result = ((data ?? []) as { id: string; data: unknown }[])
+  const result = ((data ?? []) as { id: string; data: unknown; status: Job['status']; expires_at: string; source_type: Job['sourceType']; cleaned_phone: string | null }[])
     .filter((row) => (row.data as { deleted?: boolean })?.deleted !== true)
-    .map((row) => parseJob({ ...(row.data as Record<string, unknown>), id: row.id }))
+    .map((row) => parseJob({
+      ...(row.data as Record<string, unknown>), id: row.id, status: row.status,
+      expiresAt: row.expires_at, sourceType: row.source_type, cleanedPhone: row.cleaned_phone,
+    }))
     .filter((job): job is Job => job !== null)
   if (generation === request) jobs = result
   return result
@@ -181,6 +193,9 @@ async function storeJob(job: Job): Promise<void> {
   const { error } = await supabase.from('vacancies').upsert({
     id: job.id,
     data: job,
+    status: job.status ?? 'active',
+    expires_at: job.expiresAt ?? new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString(),
+    source_type: job.sourceType ?? 'manual',
     synced_at: new Date().toISOString(),
   }, { onConflict: 'id' })
   if (error) throw new Error('Vacancy could not be saved. Check administrator permissions and try again.')
@@ -195,7 +210,14 @@ export async function importLegacyJobs(): Promise<number> {
 }
 
 export async function addJob(input: Omit<Job, 'id' | 'postedAt'>): Promise<Job> {
-  const job: Job = { ...input, id: crypto.randomUUID(), postedAt: Date.now() }
+  const job: Job = {
+    ...input,
+    id: crypto.randomUUID(),
+    postedAt: Date.now(),
+    status: input.status ?? 'active',
+    expiresAt: input.expiresAt ?? new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString(),
+    sourceType: input.sourceType ?? 'manual',
+  }
   await storeJob(job)
   jobs = [job, ...jobs]
   // Every new job post must notify users — in the app and on their phones.
@@ -211,7 +233,7 @@ export async function addJob(input: Omit<Job, 'id' | 'postedAt'>): Promise<Job> 
 }
 
 const CONTENT_FIELDS: (keyof Job)[] = [
-  'title', 'company', 'manager', 'contact', 'managerAltPhone', 'managerEmail',
+  'title', 'company', 'manager', 'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail',
   'location', 'hq', 'division', 'category', 'rolePosition', 'salary', 'experience', 'qualification', 'ageLimit', 'vacancyCount', 'description',
   'extraFields',
 ]
@@ -229,6 +251,22 @@ export async function updateJob(id: string, patch: Partial<Job>, options?: { sil
     const notice = broadcast({ kind: 'job-edited', jobTitle: updated.title }, { meta: { jobId: updated.id } })
     void publish(notice)
   }
+  return updated
+}
+
+export async function repostJob(id: string): Promise<Job> {
+  const current = jobs.find((job) => job.id === id)
+  if (!current) throw new Error('Reload vacancies and try again.')
+  const updated = await updateJob(id, {
+    status: 'active',
+    expiresAt: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString(),
+    postedAt: Date.now(),
+  }, { silent: true })
+  const notice = broadcast({
+    kind: 'job-posted', jobTitle: updated.title,
+    category: rolePositionLabel(updated), location: updated.location, pinned: updated.pinned,
+  }, { meta: { jobId: updated.id } })
+  void publish(notice)
   return updated
 }
 

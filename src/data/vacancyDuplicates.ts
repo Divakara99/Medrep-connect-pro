@@ -15,7 +15,7 @@ export type VacancyDuplicateCheck = {
 }
 
 export type VacancyDuplicateFields = Pick<Job,
-  'title' | 'company' | 'manager' | 'contact' | 'managerAltPhone' | 'managerEmail' |
+  'title' | 'company' | 'manager' | 'contact' | 'managerAltPhone' | 'managerEmail' | 'rolePosition' |
   'location' | 'hq' | 'division' | 'category' | 'salary' | 'experience' |
   'qualification' | 'ageLimit' | 'vacancyCount' | 'description'
 >
@@ -58,6 +58,9 @@ export async function checkVacancyDuplicates(
       company: fields.company,
       location: fields.location,
       category: fields.category,
+      rolePosition: fields.rolePosition,
+      contact: fields.contact,
+      managerAltPhone: fields.managerAltPhone,
       division: fields.division,
       hq: fields.hq,
       salary: fields.salary,
@@ -82,6 +85,14 @@ export async function checkVacancyDuplicates(
     ? result.matches.map(parseMatch).filter((match): match is VacancyDuplicateMatch => match !== null)
     : []
   return { status, matches }
+}
+
+export const checkDuplicateVacancy = checkVacancyDuplicates
+
+export async function checkDuplicateVacanciesBatch(
+  rows: VacancyDuplicateFields[],
+): Promise<VacancyDuplicateCheck[]> {
+  return Promise.all(rows.map((row) => checkVacancyDuplicates(row)))
 }
 
 export function vacancyDuplicateApprovalKey(

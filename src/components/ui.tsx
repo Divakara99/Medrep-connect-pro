@@ -130,7 +130,7 @@ export function BackButton({ onClick, label = 'Back' }: { onClick: () => void; l
   )
 }
 
-export function Modal({ open, onClose, children, title, onBack }: { open: boolean; onClose: () => void; children: ReactNode; title?: string; onBack?: () => void }) {
+export function Modal({ open, onClose, children, title, onBack, wide = false }: { open: boolean; onClose: () => void; children: ReactNode; title?: string; onBack?: () => void; wide?: boolean }) {
   // The phone's back button closes the open sheet (page → sheet → page) instead
   // of leaving the app.
   useBackHandler(open, onClose)
@@ -146,7 +146,7 @@ export function Modal({ open, onClose, children, title, onBack }: { open: boolea
       onClick={onClose}
     >
       <div
-        className="hairline flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-t-[28px] bg-white shadow-[0_-10px_60px_-12px_rgba(15,23,42,0.45)] sm:max-w-lg sm:rounded-[28px]"
+        className={`hairline flex max-h-[92vh] w-full flex-col overflow-y-auto rounded-t-[28px] bg-white shadow-[0_-10px_60px_-12px_rgba(15,23,42,0.45)] sm:rounded-[28px] ${wide ? 'sm:max-w-6xl' : 'sm:max-w-lg'}`}
         onClick={(e) => e.stopPropagation()}
       >
         {title && (

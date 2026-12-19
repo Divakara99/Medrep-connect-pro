@@ -20,6 +20,7 @@ import { unlockActive } from './data/unlockWindow'
 import { PullToRefreshIndicator } from './components/PullToRefresh'
 import { usePullToRefresh } from './components/usePullToRefresh'
 import { ApplyConfirmSheet, JobDetail } from './components/JobDetail'
+import { VacancySuggestionForm } from './components/VacancySuggestionForm'
 import { clearMyApplicationCache, openApplication } from './data/apply'
 import { clearProfileCache, profileCompletionIssues, refreshProfile, type Profile } from './data/profile'
 import { clearResumeCache, getLatestResume, type ResumeRecord } from './data/resume'
@@ -80,6 +81,7 @@ export default function App() {
   const [applyBusy, setApplyBusy] = useState(false)
   const [toast, setToast] = useState<{ text: string; tone: 'neutral' | 'success' | 'warning' } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [postNewVacancyOpen, setPostNewVacancyOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifTick, setNotifTick] = useState(0)
   const [recoveryMode, setRecoveryMode] = useState(false)
@@ -797,6 +799,18 @@ export default function App() {
               ))}
               <Button
                 type="button"
+                variant="accent"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMenuOpen(false)
+                  setPostNewVacancyOpen(true)
+                }}
+              >
+                <span aria-hidden="true">＋</span>
+                <span>Post New Vacancy</span>
+              </Button>
+              <Button
+                type="button"
                 variant="secondary"
                 className="w-full justify-start"
                 onClick={() => {
@@ -835,6 +849,14 @@ export default function App() {
         </div>
       )}
 
+      <VacancySuggestionForm
+        open={postNewVacancyOpen}
+        onClose={() => setPostNewVacancyOpen(false)}
+        onSubmitted={() => {
+          setPostNewVacancyOpen(false)
+          showToast('Vacancy sent for admin approval. It will publish only if approved.', 'success')
+        }}
+      />
       <JobDetail
         job={selectedJob}
         unlocked={unlocked}

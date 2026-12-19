@@ -1,0 +1,40 @@
+MEDREP CONNECT PRO — VACANCY TEMPLATE
+Fill in the fields below, then upload this TXT file or paste its contents into the vacancy form.
+Use one template per vacancy. Leave unknown fields blank; do not guess.
+
+Company Name:
+Division:
+Role (MR / ABM / other):
+Job Title:
+City:
+Headquarters / Area:
+Number of Vacancies:
+Experience:
+Age Limit:
+Qualification:
+Salary Package:
+Contact Name:
+Contact Designation:
+Contact Phone (include +91 if available):
+Alternate Phone:
+Manager Email:
+Job Description:
+
+--- SECOND VACANCY (optional) ---
+Company Name:
+Division:
+Role (MR / ABM / other):
+Job Title:
+City:
+Headquarters / Area:
+Number of Vacancies:
+Experience:
+Age Limit:
+Qualification:
+Salary Package:
+Contact Name:
+Contact Designation:
+Contact Phone (include +91 if available):
+Alternate Phone:
+Manager Email:
+Job Description:
