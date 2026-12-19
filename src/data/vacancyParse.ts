@@ -24,11 +24,13 @@ export function fileToBase64(file: File): Promise<string> {
 
 export async function parseVacancyInput(input: VacancyParseInput): Promise<VacancyParseResult> {
   const { data: { session } } = await supabase.auth.getSession()
-  // Capacitor serves the bundled UI from https://localhost, so a relative API
-  // URL would hit the APK's local asset server and return index.html. Send
-  // native requests to the production Netlify function; the website stays
-  // same-origin and continues to use the rewrite in netlify.toml.
-  const endpoint = isNativeApp() ? `${WEB_APP_ORIGIN}/api/parse-vacancy` : '/api/parse-vacancy'
+  // Capacitor serves bundled UI from https://localhost and Vite previews do
+  // not run Netlify functions, so a relative API URL returns a local 404/HTML.
+  // Native apps and dev previews call the production function; deployed web
+  // builds stay same-origin and use the rewrite in netlify.toml.
+  const endpoint = isNativeApp() || import.meta.env.DEV
+    ? `${WEB_APP_ORIGIN}/api/parse-vacancy`
+    : '/api/parse-vacancy'
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
