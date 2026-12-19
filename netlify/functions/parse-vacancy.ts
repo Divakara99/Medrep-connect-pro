@@ -19,7 +19,15 @@ const FIELDS = [
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      // The bundled Capacitor app calls the Netlify function cross-origin.
+      // It uses a bearer token, not cookies, so wildcard CORS is appropriate.
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST,OPTIONS',
+    },
   })
 }
 

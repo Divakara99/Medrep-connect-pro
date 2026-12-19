@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { isNativeApp, WEB_APP_ORIGIN } from './platform'
 import { extractVacancyFields, normalizeVacancyEntryTableText } from './vacancyExtraction'
 import type { VacancyExtraction } from './vacancyExtraction'
 
@@ -23,7 +24,12 @@ export function fileToBase64(file: File): Promise<string> {
 
 export async function parseVacancyInput(input: VacancyParseInput): Promise<VacancyParseResult> {
   const { data: { session } } = await supabase.auth.getSession()
-  const response = await fetch('/api/parse-vacancy', {
+  // Capacitor serves the bundled UI from https://localhost, so a relative API
+  // URL would hit the APK's local asset server and return index.html. Send
+  // native requests to the production Netlify function; the website stays
+  // same-origin and continues to use the rewrite in netlify.toml.
+  const endpoint = isNativeApp() ? `${WEB_APP_ORIGIN}/api/parse-vacancy` : '/api/parse-vacancy'
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -31,10 +37,25 @@ export async function parseVacancyInput(input: VacancyParseInput): Promise<Vacan
     },
     body: JSON.stringify(input),
   })
+  const isJson = response.headers.get('content-type')?.toLowerCase().includes('application/json') ?? false
+  let payload: { vacancies?: VacancyExtraction[]; engine?: string; error?: string } = {}
+  if (isJson) {
+    payload = await response.json().catch(() => ({})) as typeof payload
+  } else {
+    // A hosting 404 or SPA fallback is often HTML, not JSON. Keep the
+    // text-only offline fallback, but never leak a confusing JSON parse error.
+    await response.text()
+    if (input.type === 'text' && (response.status === 404 || response.status === 405 || response.status === 502)) {
+      const extracted = extractVacancyFields(normalizeVacancyEntryTableText(input.content))
+      if (Object.keys(extracted).length) return { vacancies: [extracted], engine: 'offline' }
+    }
+    throw new Error(response.ok
+      ? 'The vacancy extraction service returned an unexpected response. Please try again later.'
+      : `Vacancy extraction is unavailable (HTTP ${response.status}). Please try again later.`)
+  }
   if (response.ok) {
-    const result = await response.json() as { vacancies?: VacancyExtraction[]; engine?: string }
-    if (Array.isArray(result.vacancies) && result.vacancies.length > 0) {
-      return { vacancies: result.vacancies, engine: result.engine === 'ai' ? 'ai' : 'regex' }
+    if (Array.isArray(payload.vacancies) && payload.vacancies.length > 0) {
+      return { vacancies: payload.vacancies, engine: payload.engine === 'ai' ? 'ai' : 'regex' }
     }
     throw new Error('No vacancy fields were detected. Check the source or enter the details manually.')
   }
@@ -42,6 +63,5 @@ export async function parseVacancyInput(input: VacancyParseInput): Promise<Vacan
     const extracted = extractVacancyFields(normalizeVacancyEntryTableText(input.content))
     if (Object.keys(extracted).length) return { vacancies: [extracted], engine: 'offline' }
   }
-  const payload = await response.json().catch(() => ({})) as { error?: string }
   throw new Error(payload.error || 'Vacancy extraction is temporarily unavailable.')
 }

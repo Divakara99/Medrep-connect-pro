@@ -1,1 +1,1 @@
-Post vacancies faster with text, flyer, document and CSV uploads. Users can submit vacancies for admin approval; approved posts go live after review. Admins can review submissions and repost expired listings. Fixed Google Play pass checkout so verified purchases activate correctly.
+Post vacancies faster with text, flyer, document, and CSV uploads. Users can submit vacancies for admin review, and approved posts are published. Admins can review submissions and repost expired listings. Fixed Google Play pass checkout and Android flyer/document extraction.
