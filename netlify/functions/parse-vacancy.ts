@@ -9,6 +9,8 @@ type ParseRequest =
 
 type Vacancy = Record<string, string | string[]>
 
+class UpstreamExtractionError extends Error {}
+
 const MAX_BODY_BYTES = 12 * 1024 * 1024
 const FIELDS = [
   'title', 'company', 'division', 'category', 'rolePosition', 'location', 'hq',
@@ -29,6 +31,14 @@ function json(body: unknown, status = 200): Response {
       'access-control-allow-methods': 'POST,OPTIONS',
     },
   })
+}
+
+async function throwProviderError(response: Response, provider: string): Promise<never> {
+  const payload = await response.json().catch(() => ({})) as { error?: { message?: string } }
+  const detail = typeof payload.error?.message === 'string'
+    ? payload.error.message.replace(/AIza[\w-]{20,}/g, '[redacted]').slice(0, 240)
+    : ''
+  throw new UpstreamExtractionError(`${provider} extraction failed (${response.status})${detail ? `: ${detail}` : '.'}`)
 }
 
 function decodeBase64(value: string): Buffer {
@@ -100,15 +110,22 @@ function prompt(text: string): string {
   return `Extract one or more Indian pharmaceutical vacancies from this content. Return only valid JSON: {"vacancies":[{...}]}. Use exactly these optional string keys: ${FIELDS.join(', ')}. Never invent missing values. Put role/position (MR, ABM, etc.) in category or rolePosition; job title in title; city in location; HQ/territories in hq; contact person in manager; contact job title in managerDesignation; phones in contact and managerAltPhone, keeping each distinct number. Keep salary, experience, ageLimit, qualification, vacancyCount and description as written. Content follows:\n${text}`
 }
 
-async function parseWithGemini(apiKey: string, text: string, image?: { mimeType: string; data: string }): Promise<Vacancy[]> {
+async function parseWithGemini(apiKey: string, text: string, image?: { mimeType: string; data: string }, jsonMode = true): Promise<Vacancy[]> {
   const parts: Record<string, unknown>[] = [{ text: prompt(text || 'Read the attached vacancy flyer.') }]
   if (image) parts.push({ inline_data: { mime_type: image.mimeType, data: image.data } })
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }),
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: jsonMode
+      ? { responseMimeType: 'application/json', temperature: 0.1 }
+      : { temperature: 0.1 } }),
   })
-  if (!response.ok) throw new Error(`Gemini extraction failed (${response.status}).`)
+  if (response.status === 400 && jsonMode) {
+    // Some provider/model configurations reject constrained JSON mode even
+    // though the prompt still requests JSON. Retry once without that option.
+    return parseWithGemini(apiKey, text, image, false)
+  }
+  if (!response.ok) await throwProviderError(response, 'Gemini')
   const result = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
   const output = result.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? ''
   return parseModelJson(output).map(normalizeVacancy).filter((item) => Object.keys(item).length > 0).slice(0, 20)
@@ -124,7 +141,7 @@ async function parseWithOpenAI(apiKey: string, text: string, image?: { mimeType:
       { role: 'user', content: userContent },
     ] }),
   })
-  if (!response.ok) throw new Error(`OpenAI extraction failed (${response.status}).`)
+  if (!response.ok) await throwProviderError(response, 'OpenAI')
   const result = await response.json() as { choices?: { message?: { content?: string } }[] }
   return parseModelJson(result.choices?.[0]?.message?.content ?? '').map(normalizeVacancy).filter((item) => Object.keys(item).length > 0).slice(0, 20)
 }
@@ -192,14 +209,21 @@ export default async function handler(request: Request): Promise<Response> {
     const openAiKey = process.env.OPENAI_API_KEY
     let vacancies: Vacancy[]
     let engine: 'ai' | 'regex'
-    if (geminiKey) { vacancies = await parseWithGemini(geminiKey, text, image); engine = 'ai' }
-    else if (openAiKey) { vacancies = await parseWithOpenAI(openAiKey, text, image); engine = 'ai' }
+    if (geminiKey) {
+      try {
+        vacancies = await parseWithGemini(geminiKey, text, image)
+      } catch (cause) {
+        if (!openAiKey) throw cause
+        vacancies = await parseWithOpenAI(openAiKey, text, image)
+      }
+      engine = 'ai'
+    } else if (openAiKey) { vacancies = await parseWithOpenAI(openAiKey, text, image); engine = 'ai' }
     else if (image) return json({ error: 'Image extraction needs GEMINI_API_KEY or OPENAI_API_KEY on the server. Text and text-based documents work without an AI key.' }, 503)
     else { vacancies = regexExtract(text); engine = 'regex' }
 
     return json({ ok: true, engine, sourceType: input.type === 'text' ? 'whatsapp_text' : input.type === 'image' ? 'flyer_image' : 'document_upload', vacancies })
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Vacancy extraction failed.'
-    return json({ error: message.slice(0, 300) }, 400)
+    return json({ error: message.slice(0, 300) }, cause instanceof UpstreamExtractionError ? 502 : 400)
   }
 }
