@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const [client, handler, deployConfig, vacancyForm, bulkUpload] = await Promise.all([
+  readFile(new URL('../src/data/vacancyParse.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../netlify/functions/parse-vacancy.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../netlify.toml', import.meta.url), 'utf8'),
+  readFile(new URL('../src/components/VacancyForm.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../src/components/BulkVacancyUpload.tsx', import.meta.url), 'utf8'),
+])
+
+assert.match(client, /isNativeApp\(\)\s*\?\s*`\$\{WEB_APP_ORIGIN\}\/api\/parse-vacancy`\s*:\s*'\/api\/parse-vacancy'/,
+  'native requests go to the production API while web requests remain same-origin')
+assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'text'/,
+  'pasted text extraction uses the shared API client')
+assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'image'/,
+  'JPG and PNG extraction use the shared API client')
+assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'document'/,
+  'DOCX, PDF, and TXT extraction use the shared API client')
+assert.match(bulkUpload, /parseCsv\(await file\.text\(\)\)/,
+  'bulk CSV templates use their independent in-browser parser')
+assert.match(client, /response\.headers\.get\('content-type'\)[\s\S]*?includes\('application\/json'\)/,
+  'response bodies are only parsed as JSON when their content type is JSON')
+assert.match(client, /returned an unexpected response[\s\S]*?HTTP \$\{response\.status\}/,
+  'HTML and other non-JSON responses produce a helpful error instead of a JSON parse exception')
+assert.match(handler, /'access-control-allow-origin': '\*'/,
+  'the cross-origin native app can read JSON responses from the function')
+assert.match(handler, /'access-control-allow-headers': 'authorization,content-type'/,
+  'the function permits the native bearer token and JSON request headers')
+assert.match(handler, /'access-control-allow-methods': 'POST,OPTIONS'/,
+  'the function permits the extraction request and its preflight')
+assert.match(deployConfig, /from = "\/api\/parse-vacancy"[\s\S]*?to = "\/.netlify\/functions\/parse-vacancy"/,
+  'the same-origin website API path is rewritten to the Netlify function')
+
+console.log('vacancy parse endpoint: native routing, CORS, and non-JSON errors — passed')

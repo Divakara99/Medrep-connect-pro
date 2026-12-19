@@ -1,20 +1,7 @@
 export const VACANCY_CSV_HEADERS = [
-  'Title',
-  'Company',
-  'Role/Position',
-  'Manager',
-  'Contact number',
-  'Alternate contact',
-  'Manager email',
-  'City',
-  'HQ / Area',
-  'Division',
-  'Salary',
-  'Experience',
-  'Qualification',
-  'Age limit',
-  'Number of vacancies',
-  'Job description',
+  'job_title', 'company_name', 'role', 'contact_name', 'Contact number', 'Alternate contact',
+  'Manager email', 'city', 'headquarters', 'division', 'salary_package', 'experience',
+  'qualification', 'age_limit', 'vacancies_count', 'description', 'contact_designation',
 ] as const
 
 export type VacancyCsvRow = {
@@ -23,6 +10,7 @@ export type VacancyCsvRow = {
   category: string
   rolePosition: string
   manager: string
+  managerDesignation: string
   contact: string
   alternateContact: string
   managerEmail: string
@@ -40,28 +28,41 @@ export type VacancyCsvRow = {
 const HEADER_KEYS: Record<string, keyof VacancyCsvRow> = {
   title: 'title',
   'job title': 'title',
+  job_title: 'title',
   company: 'company',
+  company_name: 'company',
   category: 'category',
   'role/position': 'rolePosition',
   'role / position': 'rolePosition',
+  role: 'rolePosition',
   manager: 'manager',
+  contact_name: 'manager',
+  contact_designation: 'managerDesignation',
   'contact number': 'contact',
+  contact_phone: 'contact',
   contact: 'contact',
   'alternate contact': 'alternateContact',
   'alternate number': 'alternateContact',
+  alternate_contact: 'alternateContact',
+  alternate_phone: 'alternateContact',
   'manager email': 'managerEmail',
+  manager_email: 'managerEmail',
   email: 'managerEmail',
   city: 'city',
   location: 'city',
   hq: 'hq',
+  headquarters: 'hq',
   'hq / area': 'hq',
   'hq/area': 'hq',
   'hq / territory': 'hq',
   division: 'division',
   salary: 'salary',
+  salary_package: 'salary',
   experience: 'experience',
   qualification: 'qualification',
   'age limit': 'ageLimit',
+  age_limit: 'ageLimit',
+  vacancies_count: 'vacancyCount',
   'number of vacancies': 'vacancyCount',
   'vacancy count': 'vacancyCount',
   'job description': 'description',
@@ -104,33 +105,47 @@ export function parseCsv(text: string): VacancyCsvRow[] {
       cell += char
     }
   }
-  if (quoted) throw new Error('The CSV has an unclosed quote. Check the row and save the file again.')
+  if (quoted) throw new Error('A quoted CSV value was not closed.')
   row.push(cell)
   if (row.some((value) => value.trim())) records.push(row)
-  if (records.length < 2) throw new Error('The CSV must include a header row and at least one vacancy row.')
+  if (records.length < 2) return []
 
-  const headers = records[0].map((value) => value.trim().toLowerCase())
-  const mappedHeaders = headers.map((header) => HEADER_KEYS[header])
-  const required = ['title', 'company', 'contact', 'city'] as const
-  const available = new Set(mappedHeaders.filter((key): key is keyof VacancyCsvRow => Boolean(key)))
-  const missing: string[] = required.filter((key) => !available.has(key))
-  if (!available.has('rolePosition') && !available.has('category')) missing.push('rolePosition')
-  if (missing.length) {
-    const labels: Record<string, string> = {
-      title: 'Title', company: 'Company', rolePosition: 'Role/Position', category: 'Role/Position', contact: 'Contact number', city: 'City',
-    }
-    throw new Error(`Missing required column${missing.length === 1 ? '' : 's'}: ${missing.map((key) => labels[key]).join(', ')}.`)
+  const headers = records[0].map((header) => header.trim().toLowerCase().replace(/\s+/g, ' '))
+  const mapped = headers.map((header) => HEADER_KEYS[header] ?? null)
+  if (!mapped.some((key) => key !== null)) {
+    throw new Error('Use the provided template or include columns such as Title, Company, Role/Position, Contact number, and City.')
   }
-
+  const mappedKeys = new Set(mapped.filter((key): key is keyof VacancyCsvRow => key !== null))
+  const required: [keyof VacancyCsvRow, string][] = [
+    ['title', 'Title'], ['company', 'Company'], ['contact', 'Contact number'], ['city', 'City'],
+  ]
+  const missing = required.filter(([key]) => !mappedKeys.has(key)).map(([, label]) => label)
+  if (!mappedKeys.has('rolePosition') && !mappedKeys.has('category')) missing.push('Role/Position')
+  if (missing.length) throw new Error(`Missing required columns: ${missing.join(', ')}`)
   return records.slice(1).map((record) => {
-    const row: VacancyCsvRow = {
-      title: '', company: '', category: '', rolePosition: '', manager: '', contact: '', alternateContact: '',
-      managerEmail: '', city: '', hq: '', division: '', salary: '', experience: '',
-      qualification: '', ageLimit: '', vacancyCount: '', description: '',
-    }
-    mappedHeaders.forEach((key, index) => {
-      if (key) row[key] = (record[index] ?? '').trim()
+    const values: Partial<VacancyCsvRow> = {}
+    mapped.forEach((key, index) => {
+      if (key) values[key] = record[index] ?? ''
     })
-    return row
+    return {
+      title: values.title ?? '',
+      company: values.company ?? '',
+      category: values.category ?? '',
+      rolePosition: values.rolePosition ?? '',
+      manager: values.manager ?? '',
+      managerDesignation: values.managerDesignation ?? '',
+      contact: values.contact ?? '',
+      alternateContact: values.alternateContact ?? '',
+      managerEmail: values.managerEmail ?? '',
+      city: values.city ?? '',
+      hq: values.hq ?? '',
+      division: values.division ?? '',
+      salary: values.salary ?? '',
+      experience: values.experience ?? '',
+      qualification: values.qualification ?? '',
+      ageLimit: values.ageLimit ?? '',
+      vacancyCount: values.vacancyCount ?? '',
+      description: values.description ?? '',
+    }
   })
 }

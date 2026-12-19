@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react'
 import { addJob, CATEGORIES, type Job } from '../data/jobs'
+import { teamBulkPostVacancies } from '../data/vacancyTeam'
 import { findConfidentialContact } from '../data/jobDescription'
-import { digitsOnly, mobileNumberProblem, normalizeIndianMobile, requiredHeadquartersProblem } from '../data/vacancyRules'
+import { digitsOnly, mobileNumberProblem, normalizeIndianMobile, normalizeIndianMobileList, requiredHeadquartersProblem } from '../data/vacancyRules'
 import { parseCsv, type VacancyCsvRow } from '../data/vacancyCsv'
 import { checkVacancyDuplicates, type VacancyDuplicateFields } from '../data/vacancyDuplicates'
 import { Button, Card } from './ui'
 import { downloadTemplateInAndroid } from '../data/nativeDownloads'
 
 type JobDraft = Omit<Job, 'id' | 'postedAt'>
-type PreparedRow = { rowNumber: number; title: string; draft?: JobDraft; errors: string[] }
+type PreparedRow = { rowNumber: number; title: string; draft?: JobDraft; errors: string[]; source: VacancyCsvRow; selected: boolean; posted: boolean }
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_ROWS = 100
@@ -20,6 +21,7 @@ function duplicateFields(draft: JobDraft): VacancyDuplicateFields {
     company: draft.company,
     manager: draft.manager,
     contact: draft.contact,
+    rolePosition: draft.rolePosition,
     managerAltPhone: draft.managerAltPhone,
     managerEmail: draft.managerEmail,
     location: draft.location,
@@ -52,7 +54,8 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
     if (rolePosition.length < 2 || rolePosition.length > 80) errors.push('Role/Position must be 2 to 80 characters.')
     if (findConfidentialContact(rolePosition)) errors.push('Role/Position cannot contain contact details.')
   }
-  const contactProblem = mobileNumberProblem(row.contact)
+  const contactNumbers = normalizeIndianMobileList(row.contact)
+  const contactProblem = contactNumbers.length ? null : mobileNumberProblem(row.contact)
   if (contactProblem) errors.push(`Contact number: ${contactProblem}`)
   const alternateProblem = mobileNumberProblem(row.alternateContact, { optional: true })
   if (alternateProblem) errors.push(`Alternate contact: ${alternateProblem}`)
@@ -63,20 +66,27 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
   const descriptionProblem = findConfidentialContact(row.description)
   if (descriptionProblem) errors.push(descriptionProblem)
 
-  if (errors.length || !savedCategory) return { rowNumber: index + 2, title: title || `CSV row ${index + 2}`, errors }
+  if (errors.length || !savedCategory) return { rowNumber: index + 2, title: title || `CSV row ${index + 2}`, errors, source: row, selected: true, posted: false }
 
   return {
     rowNumber: index + 2,
     title,
     errors,
+    source: row,
+    selected: true,
+    posted: false,
     draft: {
       title,
       company,
       category: savedCategory,
       rolePosition: validCategory ? undefined : rolePosition,
       manager: row.manager.trim() || undefined,
-      contact: digitsOnly(row.contact),
-      managerAltPhone: row.alternateContact.trim() ? normalizeIndianMobile(row.alternateContact) : undefined,
+      managerDesignation: row.managerDesignation.trim() || undefined,
+      contact: contactNumbers[0] ?? digitsOnly(row.contact),
+      managerAltPhone: row.alternateContact.trim()
+        ? normalizeIndianMobile(row.alternateContact)
+        : contactNumbers[1],
+      sourceType: 'csv_bulk',
       managerEmail: row.managerEmail.trim() || undefined,
       location,
       hq: hqEntries.length ? hqEntries.join('\n') : undefined,
@@ -94,7 +104,7 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
 }
 
 /** CSV template parser and one-click batch posting for admins. */
-export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) => Promise<void> }) {
+export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: (count: number) => Promise<void>; mode?: 'admin' | 'team' }) {
   const [rows, setRows] = useState<PreparedRow[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState('')
@@ -104,6 +114,7 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
   const [duplicateWarnings, setDuplicateWarnings] = useState<string[]>([])
   const [duplicatesApproved, setDuplicatesApproved] = useState(false)
   const invalidCount = rows.filter((row) => row.errors.length > 0).length
+  const selectedCount = rows.filter((row) => row.selected && !row.posted && row.draft).length
 
   async function readFile(file?: File) {
     setRows([])
@@ -126,8 +137,22 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
     }
   }
 
+  function invalidateDuplicateReview() {
+    setDuplicateWarnings([])
+    setDuplicatesApproved(false)
+  }
+
+  function updateRow(rowNumber: number, key: keyof VacancyCsvRow, value: string) {
+    invalidateDuplicateReview()
+    setRows((current) => current.map((row) => {
+      if (row.rowNumber !== rowNumber || row.posted) return row
+      const refreshed = prepareRow({ ...row.source, [key]: value }, row.rowNumber - 2)
+      return { ...refreshed, selected: row.selected, posted: false }
+    }))
+  }
+
   async function upload() {
-    if (busy || rows.length === 0 || invalidCount > 0) return
+    if (busy || selectedCount === 0) return
     setBusy(true)
     setError(null)
     const startingUploaded = uploaded
@@ -135,9 +160,8 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
     try {
       if (!duplicatesApproved) {
         const warnings: string[] = []
-        for (let index = uploaded; index < rows.length; index += 1) {
-          const row = rows[index]
-          if (!row.draft) continue
+        for (const row of rows.filter((item) => item.selected && !item.posted)) {
+          if (!row.draft || row.errors.length > 0) continue
           const result = await checkVacancyDuplicates(duplicateFields(row.draft))
           if (result.status !== 'none') {
             const matches = result.matches.map((match) => `“${match.title}” · ${match.company} · ${match.location}`).join('; ')
@@ -149,25 +173,35 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
           return
         }
       }
-      for (let index = uploaded; index < rows.length; index += 1) {
-        const draft = rows[index].draft
-        if (!draft) throw new Error(`CSV row ${rows[index].rowNumber} is not ready to upload.`)
-        try {
-          await addJob(draft)
-          completed = index + 1
+      const selectedRows = rows.filter((row) => row.selected && !row.posted)
+      if (selectedRows.some((row) => !row.draft || row.errors.length > 0)) throw new Error('Fix selected invalid rows before publishing.')
+      if (mode === 'team') {
+        for (let offset = 0; offset < selectedRows.length; offset += 50) {
+          const chunk = selectedRows.slice(offset, offset + 50)
+          const result = await teamBulkPostVacancies(chunk.map((row) => row.draft as JobDraft), 'csv_bulk', 21)
+          if (!result.ok) throw new Error(result.error)
+          completed += chunk.length
+          const doneNumbers = new Set(chunk.map((row) => row.rowNumber))
+          setRows((current) => current.map((row) => doneNumbers.has(row.rowNumber) ? { ...row, posted: true, selected: false } : row))
           setUploaded(completed)
-        } catch (cause) {
-          const reason = cause instanceof Error ? cause.message : 'The vacancy could not be saved.'
-          throw new Error(`Uploaded ${completed} of ${rows.length}. Row ${rows[index].rowNumber} failed: ${reason} You can retry the remaining rows.`)
+        }
+      } else {
+        for (const row of selectedRows) {
+          const draft = row.draft as JobDraft
+          try {
+            await addJob(draft)
+            completed += 1
+            setRows((current) => current.map((item) => item.rowNumber === row.rowNumber ? { ...item, posted: true, selected: false } : item))
+            setUploaded(completed)
+          } catch (cause) {
+            const reason = cause instanceof Error ? cause.message : 'The vacancy could not be saved.'
+            throw new Error(`Uploaded ${completed} vacancies so far. CSV row ${row.rowNumber} failed: ${reason} You can retry selected rows.`)
+          }
         }
       }
       await onComplete(completed - startingUploaded)
-      setRows([])
-      setFileName('')
-      setUploaded(0)
       setDuplicateWarnings([])
       setDuplicatesApproved(false)
-      if (inputRef.current) inputRef.current.value = ''
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The batch could not be uploaded.')
       if (completed > startingUploaded) await onComplete(completed - startingUploaded)
@@ -184,12 +218,19 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
           <p className="mt-0.5 text-xs text-slate-600">Fill one vacancy per CSV row. Enter a listed Role/Position or type a custom one; then upload the validated batch.</p>
         </div>
         <a
-          href={`${import.meta.env.BASE_URL}templates/vacancy-bulk-template.csv`}
-          download="medrep-vacancy-bulk-template.csv"
-          onClick={(event) => downloadTemplateInAndroid(event, 'templates/vacancy-bulk-template.csv', 'medrep-vacancy-bulk-template.csv', 'text/csv')}
+          href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.csv`}
+          download="medrep_vacancy_template.csv"
+          onClick={(event) => downloadTemplateInAndroid(event, 'templates/medrep_vacancy_template.csv', 'medrep_vacancy_template.csv', 'text/csv')}
           className="shrink-0 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
         >
           Download CSV template
+        </a>
+        <a
+          href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.txt`}
+          download="medrep_vacancy_template.txt"
+          className="shrink-0 rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-50"
+        >
+          Download text template
         </a>
       </div>
       <input
@@ -207,8 +248,9 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
       {fileName && <p className="truncate text-xs font-semibold text-slate-700">Selected: {fileName}</p>}
       {rows.length > 0 && (
         <div className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 ring-1 ring-slate-200">
-          {rows.length - invalidCount} of {rows.length} rows ready
-          {uploaded > 0 && ` · ${uploaded} already uploaded`}
+          {rows.filter((row) => row.draft && !row.errors.length).length} of {rows.length} rows ready
+          {uploaded > 0 && ` · ${uploaded} already published`}
+          <label className="ml-2 inline-flex items-center gap-1.5 font-bold"><input type="checkbox" checked={rows.some((row) => row.selected && !row.posted)} onChange={(event) => { invalidateDuplicateReview(); setRows((current) => current.map((row) => row.posted ? row : { ...row, selected: event.target.checked })) }} /> Select rows to publish</label>
           {invalidCount > 0 && (
             <details className="mt-1.5">
               <summary className="cursor-pointer font-bold text-rose-700">Fix {invalidCount} invalid row{invalidCount === 1 ? '' : 's'}</summary>
@@ -219,6 +261,31 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
               </ul>
             </details>
           )}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="max-h-80 space-y-2 overflow-y-auto pr-1" aria-label="CSV row review queue">
+          {rows.map((row) => (
+            <div key={row.rowNumber} className={`rounded-xl border p-2.5 ${row.posted ? 'border-emerald-200 bg-emerald-50/60' : row.errors.length ? 'border-rose-200 bg-rose-50/60' : 'border-slate-200 bg-white'}`}>
+              <div className="mb-2 flex items-center gap-2">
+                <input type="checkbox" aria-label={`Select CSV row ${row.rowNumber}`} checked={row.selected} disabled={row.posted} onChange={(event) => { invalidateDuplicateReview(); setRows((current) => current.map((item) => item.rowNumber === row.rowNumber ? { ...item, selected: event.target.checked } : item)) }} />
+                <span className="text-xs font-bold text-slate-800">Row {row.rowNumber}: {row.title}</span>
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-extrabold ${row.posted ? 'bg-emerald-100 text-emerald-800' : row.errors.length ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'}`}>{row.posted ? 'Published' : row.errors.length ? 'Needs review' : 'Ready'}</span>
+                <button type="button" aria-label={`Remove CSV row ${row.rowNumber}`} disabled={row.posted} onClick={() => { invalidateDuplicateReview(); setRows((current) => current.filter((item) => item.rowNumber !== row.rowNumber)) }} className="rounded px-1.5 py-0.5 text-xs font-bold text-slate-500 hover:bg-white hover:text-rose-700 disabled:opacity-40">Remove</button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
+                {([
+                  ['title', 'Title'], ['company', 'Company'], ['rolePosition', 'Role/Position'], ['manager', 'Contact name'], ['managerDesignation', 'Contact designation'],
+                  ['contact', 'Contact number'], ['alternateContact', 'Alternate contact'], ['managerEmail', 'Manager email'], ['city', 'City'], ['hq', 'HQ / Area'],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="min-w-0 text-[10px] font-semibold text-slate-600">{label}
+                    <input value={row.source[key]} disabled={row.posted} onChange={(event) => updateRow(row.rowNumber, key, event.target.value)} aria-label={`CSV row ${row.rowNumber} ${label}`} className="mt-0.5 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100" />
+                  </label>
+                ))}
+              </div>
+              {row.errors.length > 0 && <p className="mt-1.5 text-[11px] font-semibold text-rose-800">{row.errors.join(' ')}</p>}
+            </div>
+          ))}
         </div>
       )}
       {duplicateWarnings.length > 0 && (
@@ -234,8 +301,8 @@ export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) 
         </div>
       )}
       {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
-      <Button type="button" className="w-full sm:w-auto" onClick={() => { void upload() }} disabled={busy || rows.length === 0 || invalidCount > 0 || (duplicateWarnings.length > 0 && !duplicatesApproved)}>
-        {busy ? `Uploading ${uploaded} of ${rows.length}…` : duplicateWarnings.length > 0 && !duplicatesApproved ? 'Review matches above' : uploaded > 0 ? `Retry remaining ${rows.length - uploaded}` : duplicatesApproved ? `Upload ${rows.length} vacancies` : `Check duplicates & upload ${rows.length} vacancies`}
+      <Button type="button" className="w-full sm:w-auto" onClick={() => { void upload() }} disabled={busy || selectedCount === 0 || rows.some((row) => row.selected && !row.posted && row.errors.length > 0) || (duplicateWarnings.length > 0 && !duplicatesApproved)}>
+        {busy ? `Publishing ${uploaded} of ${rows.length}…` : duplicateWarnings.length > 0 && !duplicatesApproved ? 'Review matches above' : duplicatesApproved ? `Publish ${selectedCount} selected` : `Check duplicates & publish ${selectedCount} selected`}
       </Button>
     </Card>
   )

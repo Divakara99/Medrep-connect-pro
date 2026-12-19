@@ -153,11 +153,16 @@ export async function listVacancyAudit(limit = 1000): Promise<AuditRow[]> {
 
 export type TeamPostFields = Omit<Job, 'id' | 'postedAt' | 'pinned' | 'postedBy'>
 
-export async function teamPostVacancy(fields: TeamPostFields): Promise<Result<{ id: string }>> {
+export async function teamPostVacancy(
+  fields: TeamPostFields,
+  sourceType: Job['sourceType'] = 'manual',
+  expiryDays = 21,
+): Promise<Result<{ id: string }>> {
   const payload = {
     title: fields.title,
     company: fields.company,
     manager: fields.manager ?? '',
+    managerDesignation: fields.managerDesignation ?? '',
     contact: fields.contact ?? '',
     managerAltPhone: fields.managerAltPhone ?? '',
     managerEmail: fields.managerEmail ?? '',
@@ -174,13 +179,42 @@ export async function teamPostVacancy(fields: TeamPostFields): Promise<Result<{ 
     description: fields.description ?? '',
     posterPath: fields.posterPath ?? '',
   }
-  const { data, error } = await supabase.rpc('employee_post_vacancy', { p_fields: payload })
+  const { data, error } = await supabase.rpc('employee_post_vacancy_from_source', {
+    p_fields: payload,
+    p_source_type: sourceType ?? 'manual',
+    p_expiry_days: expiryDays,
+  })
   if (error) return { ok: false, error: error.message || 'The vacancy could not be posted.' }
   const id = (data as { id: string }).id
   // The database already wrote the notice for every user; ask the send-push
   // function to ring their phones as well (the team role may push a vacancy).
   void notifyDevices({ jobId: id })
   return { ok: true, id }
+}
+
+export async function teamBulkPostVacancies(
+  fields: TeamPostFields[],
+  sourceType: Job['sourceType'] = 'csv_bulk',
+  expiryDays = 21,
+): Promise<Result<{ count: number }>> {
+  if (fields.length < 1 || fields.length > 50) return { ok: false, error: 'Upload between 1 and 50 vacancies at a time.' }
+  const rows = fields.map((item) => ({
+    title: item.title, company: item.company, manager: item.manager ?? '',
+    managerDesignation: item.managerDesignation ?? '', contact: item.contact ?? '',
+    managerAltPhone: item.managerAltPhone ?? '', managerEmail: item.managerEmail ?? '',
+    location: item.location, hq: item.hq ?? '', division: item.division ?? '',
+    category: item.category, rolePosition: item.rolePosition ?? '', salary: item.salary ?? '',
+    experience: item.experience ?? '', qualification: item.qualification ?? '',
+    ageLimit: item.ageLimit ?? '', vacancyCount: item.vacancyCount ?? '',
+    description: item.description ?? '', posterPath: item.posterPath ?? '',
+  }))
+  const { data, error } = await supabase.rpc('employee_bulk_post_vacancies', {
+    p_rows: rows, p_source_type: sourceType, p_expiry_days: expiryDays,
+  })
+  if (error) return { ok: false, error: error.message || 'The batch could not be posted.' }
+  const posted = Array.isArray(data) ? data as { id?: string }[] : []
+  for (const item of posted) if (item.id) void notifyDevices({ jobId: item.id })
+  return { ok: true, count: posted.length }
 }
 
 export async function teamListVacancies(): Promise<TeamVacancy[]> {

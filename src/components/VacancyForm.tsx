@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { Badge, Button, Input, Label, Modal, Select, Textarea } from './ui'
-import { addJob, CATEGORIES, descriptionPoints, updateJob, type Job } from '../data/jobs'
+import { addJob, CATEGORIES, descriptionPoints, getJobs, updateJob, type Job } from '../data/jobs'
 import { cleanExtraFields, extraFieldProblem, EXTRA_FIELD_LIMIT, type ExtraField } from '../data/extraFields'
 import { findConfidentialContact, generateVacancyDescriptionDraft } from '../data/jobDescription'
 import { digitsOnly, hasNonPhoneCharacters, mobileNumberProblem, MOBILE_DIGITS, MOBILE_MAX_DIGITS, MAX_HQ_TEXT_LENGTH, isPharmaSalesCategory, normalizeIndianMobile, parseHeadquarters, requiredHeadquartersProblem, serializeHeadquarters } from '../data/vacancyRules'
 import { teamPostVacancy } from '../data/vacancyTeam'
-import { extractExtraFields, extractVacancyFields, normalizeVacancyEntryTableText, type VacancyExtraction } from '../data/vacancyExtraction'
+import { extractExtraFields, normalizeVacancyEntryTableText, type VacancyExtraction } from '../data/vacancyExtraction'
 import { checkVacancyDuplicates, vacancyDuplicateApprovalKey, type VacancyDuplicateCheck, type VacancyDuplicateFields } from '../data/vacancyDuplicates'
-import { downloadTemplateInAndroid } from '../data/nativeDownloads'
 import { deleteVacancyPoster, uploadVacancyPoster } from '../data/vacancyPoster'
+import { downloadTemplateInAndroid } from '../data/nativeDownloads'
+import { fileToBase64, parseVacancyInput } from '../data/vacancyParse'
+import { BulkVacancyUpload } from './BulkVacancyUpload'
 
 /**
  * The vacancy form, shared by the administrator (post, edit, pin) and the
@@ -19,11 +21,16 @@ import { deleteVacancyPoster, uploadVacancyPoster } from '../data/vacancyPoster'
  * What the pasted-text reader may find, in form order. Auto-fill never writes
  * these on its own: the admin ticks the values that belong in this vacancy.
  */
+function expiryFromNow(days: number): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+}
+
 const EXTRACTED_FIELDS: { key: keyof VacancyExtraction; label: string }[] = [
   { key: 'title', label: 'Title' },
   { key: 'company', label: 'Company' },
   { key: 'category', label: 'Role/Position' },
-  { key: 'manager', label: 'Manager' },
+  { key: 'manager', label: 'Contact name' },
+  { key: 'managerDesignation', label: 'Contact designation' },
   { key: 'contact', label: 'Contact number' },
   { key: 'managerAltPhone', label: 'Alternate number' },
   { key: 'managerEmail', label: 'Manager email' },
@@ -56,6 +63,11 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   const [title, setTitle] = useState(start?.title ?? '')
   const [company, setCompany] = useState(start?.company ?? '')
   const [manager, setManager] = useState(start?.manager ?? '')
+  const [managerDesignation, setManagerDesignation] = useState(start?.managerDesignation ?? '')
+  const [expiryDays, setExpiryDays] = useState(21)
+  const [sourceType, setSourceType] = useState<NonNullable<Job['sourceType']>>(start?.sourceType ?? 'manual')
+  const [previewMode, setPreviewMode] = useState<'free' | 'pro'>('free')
+  const [extractionQueue, setExtractionQueue] = useState<VacancyExtraction[]>([])
   // Mobile fields hold digits only — any formatting already on an older
   // vacancy is dropped here, so what is saved is always a clean number.
   const [contact, setContact] = useState(() => digitsOnly(start?.contact ?? ''))
@@ -86,6 +98,8 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   const [saving, setSaving] = useState(false)
   const [sourceText, setSourceText] = useState('')
   const [sourceImage, setSourceImage] = useState<File | null>(null)
+  const [uploadTab, setUploadTab] = useState<'text' | 'image' | 'document' | 'csv'>('text')
+  const [extractFiles, setExtractFiles] = useState<File[]>([])
   const [extracting, setExtracting] = useState(false)
   const [extractStatus, setExtractStatus] = useState('')
   const [extractError, setExtractError] = useState<string | null>(null)
@@ -143,6 +157,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       hq: pharmaFields ? serializeHeadquarters(hqEntries) : '',
       division: pharmaFields ? division : '',
       category,
+      rolePosition: manualRolePosition ? customRolePosition.trim() : undefined,
       salary,
       experience,
       qualification,
@@ -159,6 +174,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       case 'company': return company
       case 'category': return manualRolePosition ? customRolePosition : category
       case 'manager': return manager
+      case 'managerDesignation': return managerDesignation
       case 'contact': return contact
       case 'managerAltPhone': return managerAltPhone
       case 'managerEmail': return managerEmail
@@ -184,6 +200,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     if (fields.title?.trim()) setTitle(fields.title.trim())
     if (fields.company?.trim()) setCompany(fields.company.trim())
     if (fields.manager?.trim()) setManager(fields.manager.trim())
+    if (fields.managerDesignation?.trim()) setManagerDesignation(fields.managerDesignation.trim())
     if (fields.contact?.trim()) {
       setContact(digitsOnly(fields.contact).slice(0, MOBILE_MAX_DIGITS))
       setContactError(null)
@@ -253,46 +270,73 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setError(null)
     setExtractNotice(null)
     setReview(null)
+    setExtractionQueue([])
     setExtracting(true)
-    setExtractStatus('Reading vacancy text…')
+    setExtractStatus('Extracting vacancy details…')
     try {
-      const rawText = normalizeVacancyEntryTableText(sourceText.trim())
-      if (!rawText) throw new Error('Paste the vacancy text first.')
+      let extractedItems: VacancyExtraction[] = []
+      let engine = 'regex'
+      let rawText = ''
+      const nextSourceType = uploadTab === 'text' ? 'whatsapp_text' : uploadTab === 'image' ? 'flyer_image' : 'document_upload'
+      setSourceType(nextSourceType)
 
-      const extracted = extractVacancyFields(rawText)
-      const found = EXTRACTED_FIELDS.filter(({ key }) => {
-        const value = extracted[key]
-        return typeof value === 'string' && value.trim().length > 0
-      })
-      const unknown = extractExtraFields(rawText)
-      if (found.length === 0 && unknown.length === 0) {
-        setExtractNotice('No fields were confidently detected. Read the text above and type the vacancy details yourself.')
-        return
+      if (uploadTab === 'text') {
+        rawText = normalizeVacancyEntryTableText(sourceText.trim())
+        if (!rawText) throw new Error('Paste the vacancy text first.')
+        const result = await parseVacancyInput({ type: 'text', content: rawText })
+        extractedItems = result.vacancies
+        engine = result.engine
+      } else {
+        if (extractFiles.length === 0) throw new Error(`Choose a ${uploadTab === 'image' ? 'JPG or PNG flyer' : 'DOCX, PDF, or TXT document'} first.`)
+        const files = extractFiles.slice(0, 10)
+        for (const file of files) {
+          if (file.size > 8 * 1024 * 1024) throw new Error(`${file.name} is over the 8 MB limit.`)
+          const base64 = await fileToBase64(file)
+          if (uploadTab === 'image') {
+            const mimeType = file.type || (file.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg')
+            const result = await parseVacancyInput({ type: 'image', imageBase64: base64, mimeType })
+            extractedItems.push(...result.vacancies)
+            engine = result.engine
+          } else {
+            const mimeType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf'
+              : file.name.toLowerCase().endsWith('.docx') ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                : 'text/plain')
+            const result = await parseVacancyInput({ type: 'document', fileBase64: base64, fileName: file.name, mimeType })
+            extractedItems.push(...result.vacancies)
+            engine = result.engine
+          }
+        }
       }
-      // Nothing is written into the form here. Fields the admin already typed
-      // start unticked, so a paste can never overwrite their work.
+
+      const usable = extractedItems.filter((fields) => Object.values(fields).some((value) => typeof value === 'string' && value.trim()))
+      if (usable.length === 0) throw new Error('No vacancy fields were confidently detected. Review the source and type the details manually.')
+      setExtractionQueue(usable)
+      const extracted = usable[0]
+      const found = EXTRACTED_FIELDS.filter(({ key }) => typeof extracted[key] === 'string' && String(extracted[key]).trim())
+      const extras = mode === 'team' || !rawText ? [] : extractExtraFields(rawText)
+        .filter((extra) => !extraFields.some((current) => current.label.toLowerCase() === extra.label.toLowerCase()))
+        .map((extra) => ({ ...extra, checked: true }))
       const picked: Partial<Record<keyof VacancyExtraction, boolean>> = {}
       for (const { key } of found) picked[key] = !draftValue(key).trim()
-      // Lines the fixed form has no field for ("Joining: Immediate") become
-      // extra details of this vacancy, ticked by default and editable below.
-      // The team portal posts through a database function with a fixed shape,
-      // so extra fields are offered to administrators only.
-      const extras = mode === 'team'
-        ? []
-        : extractExtraFields(rawText)
-          .filter((extra) => !extraFields.some((current) => current.label.toLowerCase() === extra.label.toLowerCase()))
-          .map((extra) => ({ ...extra, checked: true }))
       setReview({ fields: extracted, picked, extras })
-      setExtractNotice(
-        `Found ${found.length} value${found.length === 1 ? '' : 's'}${extras.length > 0 ? ` and ${extras.length} extra detail${extras.length === 1 ? '' : 's'}` : ''}.`
-        + ' Nothing is filled yet — tick what belongs in this vacancy, and correct any value that was read wrongly.',
-      )
+      setExtractNotice(`${engine === 'ai' ? 'AI extracted' : 'The fallback reader found'} ${usable.length} vacancy draft${usable.length === 1 ? '' : 's'}. Review and edit each suggestion before publishing.`)
     } catch (cause) {
       setExtractError(cause instanceof Error ? cause.message : 'Could not read the vacancy source.')
     } finally {
       setExtracting(false)
       setExtractStatus('')
     }
+  }
+
+  function reviewQueuedVacancy(index: number) {
+    const fields = extractionQueue[index]
+    if (!fields) return
+    const picked: Partial<Record<keyof VacancyExtraction, boolean>> = {}
+    for (const { key } of EXTRACTED_FIELDS) {
+      const value = fields[key]
+      if (typeof value === 'string' && value.trim()) picked[key] = !draftValue(key).trim()
+    }
+    setReview({ fields, picked, extras: [] })
   }
 
   function approvePostChoice() {
@@ -302,10 +346,64 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setExtractNotice('Status reviewed. Check the fields and use Final Submit only when ready to publish.')
   }
 
+  async function updateExistingDuplicate(id: string) {
+    if (mode !== 'admin' || !id) return
+    const existing = getJobs().find((item) => item.id === id)
+    if (!existing) {
+      setError('That existing vacancy is no longer in the admin list. Refresh and check the duplicate again.')
+      setDuplicatePrompt(null)
+      return
+    }
+    setSaving(true)
+    setError(null)
+    let newlyUploadedPoster: string | undefined
+    try {
+      let posterPath = existing.posterPath
+      if (sourceImage) {
+        const uploaded = await uploadVacancyPoster(sourceImage)
+        if (!uploaded.ok) throw new Error(uploaded.error)
+        posterPath = uploaded.path
+        newlyUploadedPoster = uploaded.path
+      }
+      const fields = collectDraftFields()
+      await updateJob(id, {
+        ...fields,
+        managerDesignation,
+        rolePosition: manualRolePosition ? customRolePosition.trim() : undefined,
+        pinned: existing.pinned,
+        posterPath,
+        sourceType,
+        expiresAt: expiryFromNow(expiryDays),
+        extraFields: cleanExtraFields(extraFields),
+      })
+      if (newlyUploadedPoster && existing.posterPath && existing.posterPath !== newlyUploadedPoster) {
+        try { await deleteVacancyPoster(existing.posterPath) } catch (cleanupError) { console.warn('Replaced vacancy poster cleanup failed:', cleanupError) }
+      }
+      newlyUploadedPoster = undefined
+      setDuplicatePrompt(null)
+      if (!job) resetDraft()
+      onSaved()
+    } catch (cause) {
+      if (newlyUploadedPoster) {
+        try { await deleteVacancyPoster(newlyUploadedPoster) } catch (cleanupError) { console.warn('Unattached vacancy poster cleanup failed:', cleanupError) }
+      }
+      setError(cause instanceof Error ? cause.message : 'The existing vacancy could not be updated.')
+      setDuplicatePrompt(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   function resetDraft() {
     setTitle(job?.title ?? '')
     setCompany(job?.company ?? '')
     setManager(job?.manager ?? '')
+    setManagerDesignation(job?.managerDesignation ?? '')
+    setExpiryDays(21)
+    setSourceType('manual')
+    setExtractionQueue([])
+    setUploadTab('text')
+    setExtractFiles([])
     setContact(digitsOnly(job?.contact ?? ''))
     setManagerAltPhone(normalizeIndianMobile(job?.managerAltPhone ?? ''))
     setManagerEmail(job?.managerEmail ?? '')
@@ -397,6 +495,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       }
       const savedFields = {
         ...fields,
+        managerDesignation,
         rolePosition: manualRolePosition ? customRolePosition.trim() : undefined,
       }
       let posterPath = job?.posterPath
@@ -408,15 +507,23 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       }
       if (mode === 'team') {
         // The team posts through the database function: no pinning, no editing.
-        const result = await teamPostVacancy({ ...savedFields, posterPath })
+        const result = await teamPostVacancy({ ...savedFields, posterPath }, sourceType, expiryDays)
         if (!result.ok) throw new Error(result.error)
       } else if (job) {
-        await updateJob(job.id, { ...savedFields, pinned, posterPath, extraFields: cleanExtraFields(extraFields) })
+        await updateJob(job.id, {
+          ...savedFields, pinned, posterPath, sourceType,
+          expiresAt: expiryFromNow(expiryDays),
+          extraFields: cleanExtraFields(extraFields),
+        })
         if (job.posterPath && job.posterPath !== posterPath) {
           try { await deleteVacancyPoster(job.posterPath) } catch (cleanupError) { console.warn('Old vacancy poster cleanup failed:', cleanupError) }
         }
       } else {
-        await addJob({ ...savedFields, pinned, posterPath, extraFields: cleanExtraFields(extraFields) })
+        await addJob({
+          ...savedFields, pinned, posterPath, sourceType,
+          expiresAt: expiryFromNow(expiryDays),
+          extraFields: cleanExtraFields(extraFields),
+        })
       }
       newlyUploadedPoster = undefined
       if (!job) resetDraft()
@@ -431,65 +538,83 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
 
   return (
     <>
-      <Modal open={open} onClose={onClose} title={job ? 'Edit vacancy' : 'Post vacancy'}>
+      <Modal open={open} onClose={onClose} title={job ? 'Edit vacancy' : 'Post vacancy'} wide={!job}>
       <div className="space-y-3">
         {!job && (
           <section className="rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-indigo-50 p-3 space-y-3">
-            <div>
-              <div className="font-bold text-slate-900">✨ Fill fields from vacancy text</div>
-              <p className="mt-1 text-xs text-slate-600">Paste vacancy notice text or a completed Word template, then review suggested values.</p>
-              <details className="mt-1.5 text-xs text-slate-600">
-                <summary className="cursor-pointer font-semibold text-brand-800">Read more</summary>
-                <div className="mt-1 space-y-1.5 leading-snug">
-                  <p>Photo reading is turned off. You can still attach a flyer to the vacancy; it will be shown with contact details to eligible users. Review and correct pasted values before posting.</p>
-                  <p>Download the JPG reference or editable Word template below. To use the Word template, fill the Entry column, copy the table, and paste it here. Use the CSV batch template on the Vacancies page to post multiple roles together.</p>
-                </div>
-              </details>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="font-bold text-slate-900">✨ Vacancy upload</div>
+                <p className="mt-1 text-xs text-slate-600">Paste vacancy notice text or a completed Word template, then review suggested values.</p>
+                <details className="mt-1.5 text-xs text-slate-600">
+                  <summary className="cursor-pointer font-semibold text-brand-800">Read more</summary>
+                  <p className="mt-1 leading-snug">Choose text, image, document, or CSV input. Extracted fields are suggestions: review, edit, and select what to apply. To use the Word template, fill the Entry column, copy the table, and paste it here. CSV rows are checked for required fields and duplicate vacancies before publishing.</p>
+                </details>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <a href={`${import.meta.env.BASE_URL}templates/vacancy-template.jpg`} download="medrep-vacancy-template.jpg" onClick={(event) => downloadTemplateInAndroid(event, 'templates/vacancy-template.jpg', 'medrep-vacancy-template.jpg', 'image/jpeg')} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200">Download JPG reference</a>
+                <a href={`${import.meta.env.BASE_URL}templates/vacancy-template.docx`} download="medrep-vacancy-template.docx" onClick={(event) => downloadTemplateInAndroid(event, 'templates/vacancy-template.docx', 'medrep-vacancy-template.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200">Download editable Word template</a>
+                <a href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.csv`} download="medrep_vacancy_template.csv" className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200">Download CSV template</a>
+                <a href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.txt`} download="medrep_vacancy_template.txt" className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200">Download text template</a>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <a
-                href={`${import.meta.env.BASE_URL}templates/vacancy-template.jpg`}
-                download="medrep-vacancy-template.jpg"
-                onClick={(event) => downloadTemplateInAndroid(event, 'templates/vacancy-template.jpg', 'medrep-vacancy-template.jpg', 'image/jpeg')}
-                className="inline-flex min-h-9 items-center rounded-lg bg-white px-3 py-2 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-50"
-              >
-                ⬇ Download JPG reference
-              </a>
-              <a
-                href={`${import.meta.env.BASE_URL}templates/vacancy-template.docx`}
-                download="medrep-vacancy-template.docx"
-                onClick={(event) => downloadTemplateInAndroid(event, 'templates/vacancy-template.docx', 'medrep-vacancy-template.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')}
-                className="inline-flex min-h-9 items-center rounded-lg bg-white px-3 py-2 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-50"
-              >
-                ⬇ Download editable Word template
-              </a>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200 sm:grid-cols-4">
+              {([
+                ['text', 'Paste WhatsApp Text'], ['image', 'Upload Image'],
+                ['document', 'Upload Document'], ['csv', 'Bulk CSV'],
+              ] as const).map(([tab, label]) => (
+                <button key={tab} type="button" onClick={() => { setUploadTab(tab); setExtractError(null) }}
+                  className={`rounded-lg px-2 py-2 text-xs font-bold ${uploadTab === tab ? 'bg-brand-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}`}>
+                  {label}
+                </button>
+              ))}
             </div>
-            <Textarea
-              rows={5}
-              maxLength={20000}
-              value={sourceText}
-              onChange={(event) => { setSourceText(event.target.value); setExtractError(null) }}
-              placeholder="Paste the vacancy notice text here…"
-              aria-label="Paste vacancy text for auto-fill"
-              disabled={extracting}
-            />
-            <label className="block space-y-1 text-xs font-semibold text-slate-700">
-              <span>Attach vacancy flyer (optional; photo reading is off)</span>
-              <Input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                aria-label="Attach vacancy flyer to this post"
-                onChange={(event) => setSourceImage(event.target.files?.[0] ?? null)}
-                disabled={extracting}
-              />
-            </label>
-            {sourceImage && <p className="text-xs font-semibold text-slate-700 truncate">Poster to attach: {sourceImage.name}</p>}
-            <Button type="button" className="w-full" variant="secondary" onClick={() => { void readSource() }} disabled={extracting}>
-              {extracting ? 'Reading…' : '🔍 Read pasted text & show what was found'}
-            </Button>
-            {extracting && <div role="status" className="text-xs font-semibold text-brand-800">{extractStatus || 'Reading vacancy text…'}</div>}
+            {uploadTab === 'text' && (
+              <Textarea rows={5} maxLength={20000} value={sourceText}
+                onChange={(event) => { setSourceText(event.target.value); setExtractError(null); setSourceType('whatsapp_text') }}
+                placeholder="Paste the WhatsApp vacancy message here…" aria-label="Paste WhatsApp vacancy text" disabled={extracting} />
+            )}
+            {uploadTab === 'image' && (
+              <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                <span>Choose one or more JPG/PNG vacancy flyers (8 MB each)</span>
+                <Input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple aria-label="Choose vacancy flyer images"
+                  onChange={(event) => { const files = Array.from(event.target.files ?? []); setExtractFiles(files); setSourceImage(files[0] ?? null); setSourceType('flyer_image') }} disabled={extracting} />
+              </label>
+            )}
+            {uploadTab === 'document' && (
+              <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                <span>Choose DOCX, PDF, or TXT files (8 MB each)</span>
+                <Input type="file" accept=".docx,.pdf,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple aria-label="Choose vacancy documents"
+                  onChange={(event) => { setExtractFiles(Array.from(event.target.files ?? [])); setSourceType('document_upload') }} disabled={extracting} />
+              </label>
+            )}
+            {uploadTab === 'csv' && (
+              <BulkVacancyUpload mode={mode} onComplete={async () => { onSaved() }} />
+            )}
+            {extractFiles.length > 0 && uploadTab !== 'csv' && (
+              <p className="text-xs font-semibold text-slate-700">Selected: {extractFiles.map((file) => file.name).join(', ')}</p>
+            )}
+            {sourceImage && uploadTab !== 'image' && <p className="text-xs font-semibold text-slate-700 truncate">Flyer attachment: {sourceImage.name}</p>}
+            {uploadTab !== 'csv' && (
+              <Button type="button" className="w-full" variant="secondary" onClick={() => { void readSource() }} disabled={extracting}>
+                {extracting ? 'Extracting…' : uploadTab === 'text' ? '✨ Extract with AI / smart reader' : uploadTab === 'image' ? '✨ Extract flyer fields' : '✨ Extract document fields'}
+              </Button>
+            )}
+            {extracting && <div role="status" className="text-xs font-semibold text-brand-800">{extractStatus || 'Extracting vacancy details…'}</div>}
             {extractError && <p role="alert" className="text-xs font-bold text-red-700">{extractError}</p>}
             {extractNotice && <p role="status" className="text-xs font-semibold text-emerald-800">{extractNotice}</p>}
+            {extractionQueue.length > 1 && (
+              <div className="space-y-1 rounded-xl bg-indigo-50 p-2 ring-1 ring-indigo-200">
+                <div className="text-xs font-bold text-indigo-950">Draft queue ({extractionQueue.length} vacancies detected)</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {extractionQueue.map((draft, index) => (
+                    <button key={index} type="button" onClick={() => reviewQueuedVacancy(index)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-indigo-800 ring-1 ring-indigo-200">
+                      Review {index + 1}{draft.title ? ` · ${draft.title}` : ''}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {review && (
               <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-slate-200">
                 <div className="text-sm font-bold text-slate-900">Choose what to fill</div>
@@ -625,6 +750,8 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
             )}
           </section>
         )}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.8fr)]">
+          <div className="space-y-3">
         <div>
           <Label>Title</Label>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Medical Representative" />
@@ -671,6 +798,10 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
           <div>
             <Label>Manager</Label>
             <Input value={manager} onChange={(e) => setManager(e.target.value)} />
+          </div>
+          <div>
+            <Label>Contact designation</Label>
+            <Input value={managerDesignation} onChange={(e) => setManagerDesignation(e.target.value)} placeholder="e.g. Regional Sales Manager" />
           </div>
           <div>
             <Label>Contact (phone · ABM/ASM)</Label>
@@ -932,6 +1063,30 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
           email, contact number (ABM/ASM), and the optional +91 manager alternate number. Free users see blurred
           placeholders only — those values are never sent to them.
         </p>
+          </div>
+          {!job && (
+            <aside className="space-y-3 lg:sticky lg:top-2 lg:self-start">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-slate-900">Mobile listing preview</div>
+                  <div className="flex rounded-lg bg-white p-1 ring-1 ring-slate-200">
+                    {(['free', 'pro'] as const).map((modeOption) => <button key={modeOption} type="button" onClick={() => setPreviewMode(modeOption)} className={`rounded-md px-2 py-1 text-[11px] font-bold capitalize ${previewMode === modeOption ? 'bg-brand-700 text-white' : 'text-slate-600'}`}>{modeOption}</button>)}
+                  </div>
+                </div>
+                <div className="mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                  <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-sm font-extrabold text-slate-900">{title || 'Medical Representative'}</div><div className="mt-0.5 truncate text-xs font-semibold text-slate-600">{previewMode === 'pro' ? (company || 'Company name') : '🔒 Company name'}</div></div><span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-800">{previewMode === 'pro' ? 'PRO' : 'FREE'}</span></div>
+                  <div className="mt-2 space-y-1 text-xs text-slate-600"><div>{location || 'City'} · {manualRolePosition ? (customRolePosition || 'Role') : category}</div><div>{salary || 'Salary'} · {experience || 'Experience'}</div><div className="line-clamp-3 whitespace-pre-line text-slate-700">{description || 'Vacancy details and requirements will appear here.'}</div></div>
+                  <div className="mt-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">{previewMode === 'pro' ? `${manager || 'Contact name'} · ${contact || 'Contact number'}` : '🔒 Contact details available with Pro'}</div>
+                </div>
+              </div>
+              <div className="rounded-2xl border border-brand-100 bg-brand-50/60 p-3 space-y-2">
+                <div><Label htmlFor="vacancy-expiry">Listing expiry</Label><Select id="vacancy-expiry" value={expiryDays} onChange={(event) => setExpiryDays(Number(event.target.value))}><option value={15}>15 days</option><option value={21}>21 days</option><option value={30}>30 days</option></Select></div>
+                <div><Label htmlFor="vacancy-source">Vacancy source</Label><Select id="vacancy-source" value={sourceType} onChange={(event) => setSourceType(event.target.value as NonNullable<Job['sourceType']>)}><option value="manual">Manual entry</option><option value="whatsapp_text">WhatsApp text</option><option value="flyer_image">Flyer image</option><option value="document_upload">Document</option><option value="csv_bulk">CSV upload</option></Select></div>
+                <p className="text-[11px] leading-snug text-slate-600">Expiry is calculated from today when published. You can repost expired vacancies for 21 days from vacancy management.</p>
+              </div>
+            </aside>
+          )}
+        </div>
         {error && <p role="alert" className="text-sm font-bold text-red-800">{error}</p>}
         <Button className="w-full" onClick={() => { void save() }} disabled={saving || extracting}>{saving ? 'Checking and saving…' : job ? 'Save changes' : 'Final Submit'}</Button>
       </div>
@@ -965,6 +1120,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
                     <div className="text-xs text-slate-600 mt-1">
                       {[match.category, match.division, match.hq, match.qualification, match.ageLimit, match.vacancyCount, match.experience, match.salary].filter(Boolean).join(' · ')}
                     </div>
+                    {mode === 'admin' && <Button type="button" variant="secondary" className="mt-2 px-3 py-1.5 text-xs" disabled={saving} onClick={() => { void updateExistingDuplicate(match.id) }}>Update this existing vacancy</Button>}
                   </div>
                 ))}
               </div>

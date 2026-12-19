@@ -5,6 +5,7 @@ export type VacancyExtraction = Partial<{
   title: string
   company: string
   manager: string
+  managerDesignation: string
   contact: string
   managerAltPhone: string
   managerEmail: string
@@ -337,7 +338,7 @@ export function extractVacancyFields(source: string): VacancyExtraction {
     }
   }
 
-  const location = readFirst(lines, /^\s*(?:vacancy\s+area|area|location|territory|work\s+location|posting\s+area)\s*(?:[:：|·•–—-]\s*)?(.*)$/i, consumed)
+  const location = readFirst(lines, /^\s*(?:city|vacancy\s+area|area|location|territory|work\s+location|posting\s+area)\s*(?:[:：|·•–—-]\s*)?(.*)$/i, consumed)
   if (location) result.location = location
 
   const hqLabel = /^\s*(?:headquarters|head\s+office|HQs?)\s*(?:[:：|·•–—-]\s*)?(.*)$/i
@@ -409,6 +410,8 @@ export function extractVacancyFields(source: string): VacancyExtraction {
     found.indexes.forEach((index) => consumed.add(index))
     break
   }
+  const managerDesignation = readFirst(lines, /^\s*(?:contact\s+)?designation\s*(?:[:：|·•–—-]\s*)?(.*)$/i, consumed)
+  if (managerDesignation) result.managerDesignation = managerDesignation
 
   const email = wholeText.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0]
   if (email) result.managerEmail = email.trim()

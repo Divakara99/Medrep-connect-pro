@@ -62,6 +62,13 @@ export function normalizeIndianMobile(raw: string): string {
   return digits
 }
 
+/** Normalize one or more comma/semicolon-separated Indian mobile numbers. */
+export function normalizeIndianMobileList(raw: string): string[] {
+  return [...new Set((raw || '').split(/[,;|/\n]+/)
+    .map((part) => normalizeIndianMobile(part.trim()))
+    .filter((digits) => /^[6-9]\d{9}$/.test(digits)))]
+}
+
 /** Convert a vacancy's Indian mobile to a WhatsApp-ready country-prefixed number. */
 export function normalizeWhatsAppNumber(raw?: string): string {
   const local = normalizeIndianMobile(raw || '')
