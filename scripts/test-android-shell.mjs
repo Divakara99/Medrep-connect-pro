@@ -18,13 +18,12 @@ const activity = await readFile(
   new URL('../android/app/src/main/java/in/medrepconnect/app/MainActivity.java', import.meta.url),
   'utf8',
 )
-const [vacancyForm, bulkUpload, resumeCard, jobDetail, nativePlugin, nativeBridge] = await Promise.all([
+const [vacancyForm, bulkUpload, resumeCard, jobDetail, nativePlugin] = await Promise.all([
   '../src/components/VacancyForm.tsx',
   '../src/components/BulkVacancyUpload.tsx',
   '../src/components/ResumeCard.tsx',
   '../src/components/JobDetail.tsx',
   '../android/app/src/main/java/in/medrepconnect/app/NativeDownloadsPlugin.java',
-  '../src/data/nativeDownloads.ts',
 ].map((path) => readFile(new URL(path, import.meta.url), 'utf8')))
 const [packageJson, androidWorkflow, androidAppBuild] = await Promise.all([
   readFile(new URL('../package.json', import.meta.url), 'utf8'),
@@ -86,23 +85,33 @@ assert.doesNotMatch(
   'the theme never paints splash artwork behind window chrome',
 )
 
-// 5. WebView download attributes need a native handler on Android. The native
-//    bridge saves packaged templates directly into Downloads and routes signed
-//    remote files through Android DownloadManager.
+// 5. WebView download attributes need a native handler on Android. The
+//    DownloadListener handles template anchors directly (without a JS bridge
+//    that can reject a click from an older installed app) and remote files via
+//    Android DownloadManager.
 assert.match(activity, /setDownloadListener/, 'MainActivity handles remote WebView downloads')
-assert.match(activity, /registerPlugin\(NativeDownloadsPlugin\.class\)/, 'the native template download plugin is registered before the bridge starts')
-assert.match(nativePlugin, /saveTemplateFromBridge\(assetPath, fileName, mimeType, call\)/, 'native template download requests reach the Android asset writer')
-assert.match(nativeBridge, /nativeDownloads\.saveTemplate\(/, 'Android template clicks call the native download plugin directly')
-assert.match(vacancyForm, /onClick=\{\(event\) => downloadTemplateInAndroid\(event, 'templates\/vacancy-template\.jpg'/, 'the JPG link bypasses WebView download handling on Android')
-assert.match(vacancyForm, /onClick=\{\(event\) => downloadTemplateInAndroid\(event, 'templates\/vacancy-template\.docx'/, 'the DOCX link bypasses WebView download handling on Android')
-assert.match(bulkUpload, /onClick=\{\(event\) => downloadTemplateInAndroid\(event, 'templates\/medrep_vacancy_template\.csv'/, 'the CSV link bypasses WebView download handling on Android')
+assert.match(activity, /registerPlugin\(NativeDownloadsPlugin\.class\)/, 'the native download plugin is registered before the bridge starts')
+assert.match(nativePlugin, /saveTemplateFromBridge\(assetPath, fileName, mimeType, call\)/, 'native template requests can reach the Android asset writer')
+assert.match(activity, /if \(isBundledTemplate\(uri\)\) \{\s*String assetPath = uri\.getPath\(\);\s*runWithLegacyStoragePermission\(\(\) -> saveBundledTemplate\(assetPath, fileName, mimeType\)\)/,
+  'Android WebView downloads save bundled template links directly from APK assets')
+assert.match(activity, /assetPath\.equals\("templates\/medrep_vacancy_template\.csv"\)[\s\S]*?assetPath\.equals\("templates\/medrep_vacancy_template\.txt"\)/,
+  'the native bridge whitelist also allows the current CSV and text template names')
+assert.doesNotMatch(vacancyForm, /Download JPG reference|Download editable Word template|Upload Image|Upload Document/,
+  'JPG and document import options are not exposed in the Android form')
+assert.match(vacancyForm, /href=\{`\$\{import\.meta\.env\.BASE_URL\}templates\/medrep_vacancy_template\.txt`\} download="medrep_vacancy_template\.txt"/,
+  'the text template uses the working version 27 direct-download anchor')
+assert.match(bulkUpload, /href=\{`\$\{import\.meta\.env\.BASE_URL\}templates\/medrep_vacancy_template\.csv`\}\s*download="medrep_vacancy_template\.csv"/,
+  'the CSV template uses the working version 27 direct-download anchor')
+assert.match(vacancyForm, /downloadTemplateInAndroid\(event, 'templates\/medrep_vacancy_template\.txt', 'medrep_vacancy_template\.txt', 'text\/plain'\)/,
+  'Android text-template taps call the native save bridge')
+assert.match(bulkUpload, /downloadTemplateInAndroid\(event, 'templates\/medrep_vacancy_template\.csv', 'medrep_vacancy_template\.csv', 'text\/csv'\)/,
+  'Android CSV-template taps call the native save bridge')
+assert.doesNotMatch(vacancyForm + bulkUpload, /target=\{/,
+  'template files are saved rather than redirected into another window')
 assert.match(activity, /getAssets\(\)\.open\(assetName\)/, 'packaged templates are read from the APK assets')
 assert.match(activity, /MediaStore\.Downloads\.EXTERNAL_CONTENT_URI/, 'bundled files are saved in the public Downloads collection')
 assert.match(activity, /new DownloadManager\.Request\(Uri\.parse\(url\)\)/, 'remote file links use Android DownloadManager')
 assert.match(manifest, /WRITE_EXTERNAL_STORAGE[\s\S]*?android:maxSdkVersion="28"/, 'legacy storage permission is limited to Android 9 and earlier')
-assert.match(vacancyForm, /download="medrep-vacancy-template\.jpg"/, 'the poster template download is covered by the native handler')
-assert.match(vacancyForm, /download="medrep-vacancy-template\.docx"/, 'the editable template download is covered by the native handler')
-assert.match(bulkUpload, /download="medrep_vacancy_template\.csv"/, 'the bulk CSV download is covered by the native handler')
 assert.match(resumeCard, /anchor\.download = resume\.fileName/, 'the account resume download also uses the native handler')
 assert.match(jobDetail, /anchor\.download = resume\.fileName/, 'the apply-sheet resume download also uses the native handler')
 
@@ -125,14 +134,13 @@ assert.match(
   'the launch icon is our own launcher mark',
 )
 
-// Vacancy photo OCR is intentionally removed; the optional image attachment is
-// still supported and its poster upload remains independent of OCR.
-assert.doesNotMatch(vacancyForm, /readVacancyImageText|\bOCR\b|Upload flyer/i, 'vacancy photos are no longer read for text')
-assert.match(vacancyForm, /uploadVacancyPoster\(sourceImage\)/, 'optional vacancy poster attachments remain supported')
+// Image and document imports are intentionally absent; text and CSV remain.
+assert.doesNotMatch(vacancyForm, /readVacancyImageText|\bOCR\b|Upload flyer|Upload Image|Upload Document/,
+  'the Android form exposes no JPG or document import path')
 assert.doesNotMatch(packageJson, /tesseract|capacitor\/filesystem/i, 'OCR-only web and filesystem packages are removed')
 assert.doesNotMatch(androidAppBuild, /com\.google\.mlkit:text-recognition/, 'the OCR-only ML Kit model is removed from Android')
 assert.doesNotMatch(activity, /NativeVacancyOcrPlugin/, 'the Android activity does not register an OCR plugin')
 assert.match(packageJson, /"android:sync": "npm run build && cap sync android"/)
 assert.equal((androidWorkflow.match(/run: npm run build\n/g) ?? []).length, 2)
 
-console.log('android shell: native downloads, optional posters, and photo OCR removal — passed')
+console.log('android shell: native downloads, text/CSV imports, and removal of image/document upload options — passed')

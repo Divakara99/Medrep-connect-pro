@@ -15,7 +15,7 @@ const MAX_BODY_BYTES = 12 * 1024 * 1024
 const FIELDS = [
   'title', 'company', 'division', 'category', 'rolePosition', 'location', 'hq',
   'vacancyCount', 'experience', 'ageLimit', 'qualification', 'salary', 'manager',
-  'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail', 'description',
+  'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail', 'additionalContacts', 'description',
 ] as const
 
 function json(body: unknown, status = 200): Response {
@@ -78,6 +78,7 @@ function normalizeVacancy(input: unknown): Vacancy {
   else delete value.contact
   if (phones[1]) value.managerAltPhone = phones[1]
   else if (!source.managerAltPhone) delete value.managerAltPhone
+  if (phones.length > 2 && !value.additionalContacts) value.additionalContacts = phones.slice(2).map((phone, index) => `Hiring contact ${index + 3} | | ${phone}`).join('; ')
   if (phones.length) value.phones = phones
   return value
 }
@@ -107,7 +108,7 @@ function parseModelJson(text: string): unknown[] {
 }
 
 function prompt(text: string): string {
-  return `Extract one or more Indian pharmaceutical vacancies from this content. Return only valid JSON: {"vacancies":[{...}]}. Use exactly these optional string keys: ${FIELDS.join(', ')}. Never invent missing values. Put role/position (MR, ABM, etc.) in category or rolePosition; job title in title; city in location; HQ/territories in hq; contact person in manager; contact job title in managerDesignation; phones in contact and managerAltPhone, keeping each distinct number. Keep salary, experience, ageLimit, qualification, vacancyCount and description as written. Content follows:\n${text}`
+  return `Extract one or more Indian pharmaceutical vacancies from this content. Return only valid JSON: {"vacancies":[{...}]}. Use exactly these optional string keys: ${FIELDS.join(', ')}. Never invent missing values. Put role/position (MR, ABM, etc.) in category or rolePosition; job title in title; city in location; HQ/territories in hq; contact person in manager; contact job title in managerDesignation; phones in contact and managerAltPhone, keeping each distinct number. Put any further named hiring contacts in additionalContacts as Name | Designation | Phone | Email, separated by semicolons; email and designation may be blank. Keep salary, experience, ageLimit, qualification, vacancyCount and description as written. Content follows:\n${text}`
 }
 
 async function parseWithGemini(apiKey: string, text: string, image?: { mimeType: string; data: string }, jsonMode = true): Promise<Vacancy[]> {

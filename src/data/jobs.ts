@@ -26,6 +26,8 @@ export const CATEGORY_PRIORITY: Record<JobCategory, number> = {
   IT: 9, Insurance: 10, All: 99,
 }
 
+export type HiringContact = { name: string; designation?: string; phone: string; email?: string }
+
 export type Job = {
   id: string
   title: string
@@ -56,6 +58,8 @@ export type Job = {
   contact?: string
   managerAltPhone?: string // optional local 10-digit Indian mobile, shown with a +91 prefix
   managerEmail?: string
+  /** Additional named hiring contacts; legacy manager/contact fields remain the first contact. */
+  hiringContacts?: HiringContact[]
   status?: 'active' | 'expired' | 'draft'
   expiresAt?: string
   sourceType?: 'manual' | 'whatsapp_text' | 'flyer_image' | 'csv_bulk' | 'document_upload'
@@ -134,6 +138,7 @@ function parseJob(value: unknown): Job | null {
     contact: typeof row.contact === 'string' ? row.contact : undefined,
     managerAltPhone: typeof row.managerAltPhone === 'string' ? row.managerAltPhone : undefined,
     managerEmail: typeof row.managerEmail === 'string' ? row.managerEmail : undefined,
+    hiringContacts: parseHiringContacts(row.hiringContacts),
     description: typeof row.description === 'string' ? row.description : undefined,
     posterPath: typeof row.posterPath === 'string' ? row.posterPath : undefined,
     location: row.location,
@@ -151,6 +156,21 @@ function parseJob(value: unknown): Job | null {
     extraFields: parseExtraFields(row.extraFields),
     fillCheck: parseFillCheck(row.fillCheck),
   }
+}
+
+
+function parseHiringContacts(value: unknown): HiringContact[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const contacts = value.slice(0, 10).flatMap((item) => {
+    if (!item || typeof item !== 'object') return []
+    const row = item as Record<string, unknown>
+    const name = typeof row.name === 'string' ? row.name.trim().slice(0, 120) : ''
+    const rawPhone = typeof row.phone === 'string' ? row.phone.replace(/\D/g, '') : ''
+    const phone = rawPhone.length === 14 && rawPhone.startsWith('0091') ? rawPhone.slice(4) : rawPhone.length === 12 && rawPhone.startsWith('91') ? rawPhone.slice(2) : rawPhone.length === 11 && rawPhone.startsWith('0') ? rawPhone.slice(1) : rawPhone.slice(0, 15)
+    if (!name || !phone) return []
+    return [{ name, phone, ...(typeof row.designation === 'string' && row.designation.trim() ? { designation: row.designation.trim().slice(0, 120) } : {}), ...(typeof row.email === 'string' && row.email.trim() ? { email: row.email.trim().slice(0, 200) } : {}) }]
+  })
+  return contacts.length ? contacts : undefined
 }
 
 /** Reads stored extra fields, dropping anything malformed or too long. */
@@ -198,7 +218,13 @@ async function storeJob(job: Job): Promise<void> {
     source_type: job.sourceType ?? 'manual',
     synced_at: new Date().toISOString(),
   }, { onConflict: 'id' })
-  if (error) throw new Error('Vacancy could not be saved. Check administrator permissions and try again.')
+  if (error) {
+    // Preserve Supabase's safe error code/message so admins can distinguish an
+    // RLS problem from a missing migration or a database constraint failure.
+    const code = error.code ? ` [${error.code}]` : ''
+    const detail = error.message.trim().slice(0, 220)
+    throw new Error(`Vacancy could not be saved${code}${detail ? `: ${detail}` : '. Please try again.'}`)
+  }
 }
 
 export async function importLegacyJobs(): Promise<number> {
@@ -233,7 +259,7 @@ export async function addJob(input: Omit<Job, 'id' | 'postedAt'>): Promise<Job> 
 }
 
 const CONTENT_FIELDS: (keyof Job)[] = [
-  'title', 'company', 'manager', 'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail',
+  'title', 'company', 'manager', 'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail', 'hiringContacts',
   'location', 'hq', 'division', 'category', 'rolePosition', 'salary', 'experience', 'qualification', 'ageLimit', 'vacancyCount', 'description',
   'extraFields',
 ]

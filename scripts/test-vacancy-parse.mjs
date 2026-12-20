@@ -13,10 +13,10 @@ assert.match(client, /isNativeApp\(\)\s*\|\|\s*import\.meta\.env\.DEV\s*\?\s*`\$
   'native and dev-preview requests use the production API while deployed web requests remain same-origin')
 assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'text'/,
   'pasted text extraction uses the shared API client')
-assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'image'/,
-  'JPG and PNG extraction use the shared API client')
-assert.match(vacancyForm, /parseVacancyInput\(\{ type: 'document'/,
-  'DOCX, PDF, and TXT extraction use the shared API client')
+assert.match(vacancyForm, /\['text', 'Paste WhatsApp Text'\].*\['csv', 'Bulk CSV'\]/s,
+  'the vacancy import panel keeps only text and CSV options')
+assert.doesNotMatch(vacancyForm, /Upload Image|Upload Document|Choose vacancy flyer images|Choose vacancy documents/,
+  'the unsupported image and document upload options are removed')
 assert.match(bulkUpload, /parseCsv\(await file\.text\(\)\)/,
   'bulk CSV templates use their independent in-browser parser')
 assert.match(client, /response\.headers\.get\('content-type'\)[\s\S]*?includes\('application\/json'\)/,

@@ -1,1 +1,1 @@
-Post job openings faster with text, flyer, document, and CSV uploads. Users can submit openings for admin review, and approved posts are published. Admins can review submissions and repost expired listings. Fixed Google Play pass checkout and Android flyer/document extraction.
+Post vacancies with multiple named hiring contacts and phone numbers. Choose the right contact when applying. Template downloads now save correctly on Android. Vacancy suggestions still require admin approval.

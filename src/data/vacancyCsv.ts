@@ -1,6 +1,6 @@
 export const VACANCY_CSV_HEADERS = [
   'job_title', 'company_name', 'role', 'contact_name', 'Contact number', 'Alternate contact',
-  'Manager email', 'city', 'headquarters', 'division', 'salary_package', 'experience',
+  'Manager email', 'additional_contacts', 'city', 'headquarters', 'division', 'salary_package', 'experience',
   'qualification', 'age_limit', 'vacancies_count', 'description', 'contact_designation',
 ] as const
 
@@ -14,6 +14,7 @@ export type VacancyCsvRow = {
   contact: string
   alternateContact: string
   managerEmail: string
+  additionalContacts: string
   city: string
   hq: string
   division: string
@@ -47,6 +48,8 @@ const HEADER_KEYS: Record<string, keyof VacancyCsvRow> = {
   alternate_phone: 'alternateContact',
   'manager email': 'managerEmail',
   manager_email: 'managerEmail',
+  additional_contacts: 'additionalContacts',
+  'additional hiring contacts': 'additionalContacts',
   email: 'managerEmail',
   city: 'city',
   location: 'city',
@@ -137,6 +140,7 @@ export function parseCsv(text: string): VacancyCsvRow[] {
       contact: values.contact ?? '',
       alternateContact: values.alternateContact ?? '',
       managerEmail: values.managerEmail ?? '',
+      additionalContacts: values.additionalContacts ?? '',
       city: values.city ?? '',
       hq: values.hq ?? '',
       division: values.division ?? '',

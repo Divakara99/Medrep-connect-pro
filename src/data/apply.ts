@@ -151,6 +151,9 @@ export async function openApplication(
   job: Job,
   resume?: ResumeRecord | null,
   preferredChannel?: 'email' | 'whatsapp',
+  selectedPhone?: string,
+  selectedEmail?: string,
+  selectedContactName?: string,
 ): Promise<OpenApplicationResult> {
   // requestApplication() refreshed this account's profile before showing the
   // channel picker. Read that already-loaded session copy synchronously here:
@@ -165,10 +168,10 @@ export async function openApplication(
     }
   }
 
-  const emailTo = (job.managerEmail || '').trim()
+  const emailTo = (selectedEmail || job.managerEmail || '').trim()
   // Use the primary contact when valid; otherwise the vacancy's alternate
   // manager mobile is still a valid WhatsApp destination.
-  const phoneTo = normalizeWhatsAppNumber(job.contact) || normalizeWhatsAppNumber(job.managerAltPhone)
+  const phoneTo = normalizeWhatsAppNumber(selectedPhone) || normalizeWhatsAppNumber(job.contact) || normalizeWhatsAppNumber(job.managerAltPhone) || (job.hiringContacts ?? []).map((contact) => normalizeWhatsAppNumber(contact.phone)).find(Boolean) || ''
   const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTo)
   const hasPhone = Boolean(phoneTo)
   const channel = preferredChannel ?? (hasEmail ? 'email' : hasPhone ? 'whatsapp' : null)
@@ -189,7 +192,7 @@ export async function openApplication(
     jobId: job.id,
     jobTitle: job.title,
     company: job.company,
-    manager: job.manager || 'Hiring Manager',
+    manager: selectedContactName || job.manager || 'Hiring Manager',
     channel,
     to,
     applicantName: user.name,

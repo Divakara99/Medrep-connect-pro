@@ -41,6 +41,11 @@ assert.equal(wordExtracted.contact, '9876543210')
 assert.equal(wordExtracted.managerAltPhone, '9123456780')
 assert.equal(wordExtracted.managerEmail, 'asha@example.com')
 assert.equal(wordExtracted.description, 'Promote products to healthcare professionals')
+const multiContact = extractVacancyFields('Title: Medical Representative\nContact details:\nAsha Nair\nMobile: 9876543210\nRavi Kumar\nMobile: 9123456780\nMaya Shah\nMobile: 9987654321')
+assert.equal(multiContact.manager, 'Asha Nair')
+assert.equal(multiContact.contact, '9876543210')
+assert.equal(multiContact.managerAltPhone, '9123456780')
+assert.equal(multiContact.additionalContacts, 'Maya Shah | | 9987654321', 'offline text intake retains a third named contact and number')
 assert.equal(normalizeVacancyEntryTableText('Title: A\nCompany: B'), 'Title: A\nCompany: B',
   'plain pasted text without a Data/Entry table remains unchanged')
 

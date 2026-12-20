@@ -5,8 +5,8 @@ import { findConfidentialContact } from '../data/jobDescription'
 import { digitsOnly, mobileNumberProblem, normalizeIndianMobile, normalizeIndianMobileList, requiredHeadquartersProblem } from '../data/vacancyRules'
 import { parseCsv, type VacancyCsvRow } from '../data/vacancyCsv'
 import { checkVacancyDuplicates, type VacancyDuplicateFields } from '../data/vacancyDuplicates'
-import { Button, Card } from './ui'
 import { downloadTemplateInAndroid } from '../data/nativeDownloads'
+import { Button, Card } from './ui'
 
 type JobDraft = Omit<Job, 'id' | 'postedAt'>
 type PreparedRow = { rowNumber: number; title: string; draft?: JobDraft; errors: string[]; source: VacancyCsvRow; selected: boolean; posted: boolean }
@@ -24,6 +24,7 @@ function duplicateFields(draft: JobDraft): VacancyDuplicateFields {
     rolePosition: draft.rolePosition,
     managerAltPhone: draft.managerAltPhone,
     managerEmail: draft.managerEmail,
+    hiringContacts: draft.hiringContacts,
     location: draft.location,
     hq: draft.hq,
     division: draft.division,
@@ -60,6 +61,15 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
   const alternateProblem = mobileNumberProblem(row.alternateContact, { optional: true })
   if (alternateProblem) errors.push(`Alternate contact: ${alternateProblem}`)
   if (row.managerEmail && !emailPattern.test(row.managerEmail.trim())) errors.push('Manager email is not valid.')
+  const hiringContacts = row.additionalContacts.split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
+    const [name = '', designation = '', phone = '', email = ''] = part.split('|').map((item) => item.trim())
+    return { name, designation, phone: normalizeIndianMobile(phone), email }
+  })
+  if (hiringContacts.length > 10) errors.push('Add no more than 10 additional hiring contacts.')
+  hiringContacts.forEach((contact, contactIndex) => {
+    if (!contact.name || mobileNumberProblem(contact.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(contact.phone))) errors.push(`Additional contact ${contactIndex + 1} must include a name and valid mobile number.`)
+    if (contact.email && !emailPattern.test(contact.email)) errors.push(`Additional contact ${contactIndex + 1} email is not valid.`)
+  })
   const hqEntries = row.hq.split(/[;\r\n]+/).map((entry) => entry.trim()).filter(Boolean)
   const hqProblem = requiredHeadquartersProblem(savedCategory ?? '', hqEntries)
   if (hqProblem) errors.push(`HQ: ${hqProblem}`)
@@ -88,6 +98,7 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
         : contactNumbers[1],
       sourceType: 'csv_bulk',
       managerEmail: row.managerEmail.trim() || undefined,
+      hiringContacts: hiringContacts.length ? hiringContacts : undefined,
       location,
       hq: hqEntries.length ? hqEntries.join('\n') : undefined,
       division: row.division.trim() || undefined,
@@ -215,7 +226,10 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-bold text-slate-900">Upload multiple vacancies</h3>
-          <p className="mt-0.5 text-xs text-slate-600">Fill one vacancy per CSV row. Enter a listed Role/Position or type a custom one; then upload the validated batch.</p>
+          <details className="mt-0.5 text-xs text-slate-600">
+            <summary className="cursor-pointer font-semibold text-brand-800">CSV posting instructions</summary>
+            <p className="mt-1 leading-snug">Fill one vacancy per CSV row. Enter a listed Role/Position or type a custom one, then upload the validated batch.</p>
+          </details>
         </div>
         <a
           href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.csv`}
@@ -224,13 +238,6 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
           className="shrink-0 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
         >
           Download CSV template
-        </a>
-        <a
-          href={`${import.meta.env.BASE_URL}templates/medrep_vacancy_template.txt`}
-          download="medrep_vacancy_template.txt"
-          className="shrink-0 rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-50"
-        >
-          Download text template
         </a>
       </div>
       <input
@@ -242,9 +249,10 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
         disabled={busy}
         className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-2.5 file:py-1.5 file:text-xs file:font-bold file:text-brand-800"
       />
-      <p className="text-[11px] leading-snug text-slate-500">
-        Keep Contact number, Alternate contact and Manager email in separate columns; enter one number per phone column. Separate multiple HQs with semicolons. HQ is required for MR/ABM under the current posting rules, and optional for other categories. Maximum {MAX_ROWS} vacancies per file.
-      </p>
+      <details className="text-[11px] leading-snug text-slate-500">
+        <summary className="cursor-pointer font-semibold text-brand-800">CSV rules and file limit</summary>
+        <p className="mt-1">Keep Contact number, Alternate contact and Manager email in separate columns; enter one number per phone column. Additional hiring contacts use Name | Designation | Phone | Email, separated by semicolons; email and designation may be blank. Separate multiple HQs with semicolons. HQ is required for MR/ABM under the current posting rules, and optional for other categories. Maximum {MAX_ROWS} vacancies per file.</p>
+      </details>
       {fileName && <p className="truncate text-xs font-semibold text-slate-700">Selected: {fileName}</p>}
       {rows.length > 0 && (
         <div className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700 ring-1 ring-slate-200">
@@ -276,7 +284,7 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
                 {([
                   ['title', 'Title'], ['company', 'Company'], ['rolePosition', 'Role/Position'], ['manager', 'Contact name'], ['managerDesignation', 'Contact designation'],
-                  ['contact', 'Contact number'], ['alternateContact', 'Alternate contact'], ['managerEmail', 'Manager email'], ['city', 'City'], ['hq', 'HQ / Area'],
+                  ['contact', 'Contact number'], ['alternateContact', 'Alternate contact'], ['managerEmail', 'Manager email'], ['additionalContacts', 'Additional hiring contacts (Name | Designation | Phone | Email; …)'], ['city', 'City'], ['hq', 'HQ / Area'],
                 ] as const).map(([key, label]) => (
                   <label key={key} className="min-w-0 text-[10px] font-semibold text-slate-600">{label}
                     <input value={row.source[key]} disabled={row.posted} onChange={(event) => updateRow(row.rowNumber, key, event.target.value)} aria-label={`CSV row ${row.rowNumber} ${label}`} className="mt-0.5 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100" />

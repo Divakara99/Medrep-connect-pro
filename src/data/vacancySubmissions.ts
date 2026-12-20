@@ -1,17 +1,18 @@
 import { supabase } from './supabase'
-import type { Job } from './jobs'
+import type { HiringContact, Job } from './jobs'
 
 export type VacancySuggestionFields = Pick<Job, 'title' | 'company' | 'category' | 'location' | 'contact'> & {
   rolePosition?: string
   manager: string
   managerEmail?: string
+  hiringContacts?: HiringContact[]
 }
 
 export type VacancySuggestion = {
   id: string
   submittedBy: string
   submittedEmail: string
-  data: VacancySuggestionFields & Partial<Pick<Job, 'manager' | 'managerDesignation' | 'managerEmail' | 'hq' | 'salary' | 'experience' | 'qualification' | 'vacancyCount' | 'description'>>
+  data: VacancySuggestionFields & Partial<Pick<Job, 'manager' | 'managerDesignation' | 'managerEmail' | 'hiringContacts' | 'hq' | 'salary' | 'experience' | 'qualification' | 'vacancyCount' | 'description'>>
   status: 'pending' | 'approved' | 'rejected'
   submittedAt: string
   reviewedAt?: string

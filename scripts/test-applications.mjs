@@ -129,12 +129,12 @@ try {
   assert.match(applySource, /mailto:\$\{to\}\?cc=/, 'mailto keeps the recipient email address intact')
   assert.match(applySource, /anchor\.target = channel === 'email' \? '_self' : '_blank'/, 'email launches in the current WebView so mobile OS handlers can open Mail')
   assert.ok(applySource.indexOf('openComposer(href, channel)') < applySource.indexOf("supabase.rpc('record_application'"), 'launch the selected app synchronously before waiting for application-history networking')
-  assert.match(applySource, /normalizeWhatsAppNumber\(job\.contact\) \|\| normalizeWhatsAppNumber\(job\.managerAltPhone\)/, 'WhatsApp can use the primary or alternate manager mobile')
+  assert.match(applySource, /normalizeWhatsAppNumber\(selectedPhone\) \|\| normalizeWhatsAppNumber\(job\.contact\)[\s\S]*?job\.hiringContacts/, 'WhatsApp can target any selected hiring contact number')
   assert.match(applySource, /if \(channel === 'whatsapp' && !hasPhone\)/, 'WhatsApp selection requires a valid manager number')
-  assert.match(applyUi, /<span className="block text-sm font-bold text-slate-900">WhatsApp<\/span>/, 'the apply sheet offers WhatsApp explicitly')
+  assert.match(applyUi, /WhatsApp · \{option\.name\}/, 'the apply sheet offers a named WhatsApp action for each hiring contact')
   assert.match(applyUi, /aria-label="Apply now — choose WhatsApp or email"/, 'job details expose an Apply now action')
-  assert.match(applyUi, /<span className="block text-sm font-bold text-slate-900">Email<\/span>/, 'the apply sheet offers email explicitly')
-  assert.match(appSource, /openApplication\(user, job, resume, channel\)/, 'selecting a channel opens the matching composer')
+  assert.match(applyUi, /Email · \{option\.name\}/, 'the apply sheet offers named email options')
+  assert.match(appSource, /openApplication\(user, job, resume, channel, phone, email, contactName\)/, 'selecting a named contact opens its matching composer')
 
   console.log('applications: verified identity, owner-only history, admin review, and explicit WhatsApp/email routing passed')
 } finally {
