@@ -9,6 +9,10 @@ lerna-debug.log*
 
 node_modules
 dist
+# Expo prebuild and local tooling outputs.
+.expo/
+expo-app/android/
+expo-app/ios/
 dist-ssr
 *.local
 .env
