@@ -42,14 +42,16 @@ jobs:
       - name: Generate Android project
         working-directory: expo-app
         run: npx expo prebuild --platform android --no-install
-      - name: Assemble debug APK
+      - name: Assemble self-contained Android APK
         working-directory: expo-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-      - name: Upload installable debug APK
+          ./gradlew assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release.apk
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'assets/index.android.bundle'
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: medrep-connect-expo-debug-apk
-          path: expo-app/android/app/build/outputs/apk/debug/app-debug.apk
+          name: medrep-connect-expo-apk
+          path: expo-app/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
