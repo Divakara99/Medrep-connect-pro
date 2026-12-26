@@ -1,6 +1,6 @@
 # MedRep Connect Pro — Expo client
 
-This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.2` / versionCode `31`.
+This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.3` / versionCode `32`.
 
 ## Local development
 
@@ -29,9 +29,9 @@ Use a custom development build or Play-installed app for native billing and ad t
 - Vacancy suggestions, application history, in-app notifications, support request tracking, and a guidance/support surface.
 - Google Play one-time passes use `react-native-iap` and the existing `verify-google-play-purchase` server function; transactions are finished only after server verification.
 - The ₹5/24-hour single-vacancy purchase uses native Razorpay checkout and the existing create/verify Edge Functions. Rewarded company-name unlocks use AdMob SSV; the client never grants an unlock itself.
-- Native administrator and vacancy-team login screens are available. Admin sign-in retains TOTP MFA (`aal2`) and password recovery; the initial native admin console handles pending vacancy submissions and the vacancy activity log. The native vacancy-team console supports vacancy posting, listing/search, posted date and HQ/division visibility, fill-check replies, and deletion with a required reason. The website portals remain untouched.
-
-Parity is still incomplete: the native administrator console does not yet cover all existing web admin tabs (users, billing/payments/refunds, plans, applications, requests, announcements, security controls, and vacancy-team account management). Native vacancy posting does not yet include the complete web editor, contact/poster tooling, CSV/bulk upload, or all validation/import features. These are follow-up work; do not treat the native portals as full parity replacements.
+- Native administrator and vacancy-team login screens are available. Admin sign-in retains TOTP MFA (`aal2`) and password recovery. The native Admin Dashboard includes live summary cards, searchable/filterable users, account block/unblock and permanent deletion, account-deletion request review, vacancy management and status actions, billing-plan CRUD/enablement, and support-ticket status/reply tools. Screens use mobile safe-area insets and pull-to-refresh; privileged changes use admin-gated RPCs, RLS or server-only Edge Functions.
+- Before using the expanded mobile Admin Dashboard, apply `supabase/admin_mobile_dashboard.sql` after the existing core/admin/billing/support/vacancy migrations, then deploy the `admin-mobile-console` Edge Function and redeploy the updated `admin-delete-user` Edge Function. Account-block enforcement is checked on sign-in/resume and by the server-side vacancy feed. Keep the migration and deployed function in sync.
+- The website portals remain untouched. Native vacancy-team posting does not yet include the complete web editor, contact/poster tooling, CSV/bulk upload, or all validation/import features.
 
 ## Remaining parity work
 

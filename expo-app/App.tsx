@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Platform,
+  ActivityIndicator, Alert, AppState, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Platform,
   Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TextInput,
   View, useWindowDimensions, Share,
 } from 'react-native'
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar'
 import { Ionicons } from '@expo/vector-icons'
 import type { Session } from '@supabase/supabase-js'
@@ -18,15 +18,18 @@ import { NativeContentAds, watchRewardedUnlock } from './src/NativeAds'
 import { purchaseSingleJobUnlock } from './src/JobUnlock'
 import StaffPortal from './StaffPortal'
 
-type TabKey = 'home' | 'priority' | 'help' | 'account' | 'plans'
-type AccountPanel = 'main' | 'applications' | 'requests' | 'notifications'
+type TabKey = 'home' | 'priority' | 'applications' | 'support' | 'account' | 'plans'
+type AccountPanel = 'main' | 'notifications'
 type NativeApplication = { id: string; jobTitle: string; company?: string; manager?: string; channel?: string; to?: string; sentAt?: number; resumeFileName?: string }
-type NativeRequest = { id: string; kind: string; subject: string; status: string; admin_reply?: string | null; created_at: string }
+type NativeRequest = { id: string; kind: string; subject: string; message?: string; details?: Record<string, unknown>; status: string; admin_reply?: string | null; created_at: string }
 type ResumeRecord = { id: string; file_name: string; mime_type: string; size_bytes: number; storage_path: string; uploaded_at: string; expires_at: string }
-type Profile = { full_name?: string; phone?: string; city?: string; state?: string; address?: string; dob?: string; gender?: string; languages?: string; skills?: string; preferredRoles?: string; ctc?: string; noticePeriod?: string; education?: string; experience?: string; bio?: string; photoPath?: string; _sourceData?: Record<string, unknown> }
+type EducationEntry = { id: string; level: string; course: string; institution: string; year: string }
+type CompanyEntry = { id: string; companyName: string; role: string; hq: string; startDate: string; endDate: string; duration?: string; description?: string; isCurrent?: boolean }
+type JobFilterSelection = { category: string; location: string; hq: string; experienceLevel: 'Any' | 'Fresher' | 'Experienced'; jobType: 'Any' | 'Full-time' | 'Part-time' | 'Contract' | 'Internship' }
+type Profile = { full_name?: string; phone?: string; city?: string; state?: string; address?: string; dob?: string; gender?: string; languages?: string; skills?: string; preferredRoles?: string; currentRole?: string; currentHq?: string; preferredHq?: string; ctc?: string; noticePeriod?: string; education?: string; experience?: string; educationEntries?: EducationEntry[]; workStatus?: 'fresher' | 'experienced'; currentCompany?: CompanyEntry; previousCompanies?: CompanyEntry[]; bio?: string; photoPath?: string; _sourceData?: Record<string, unknown> }
 type Plan = { id: string; title: string; days: number; amount_paise: number; tagline?: string; popular?: boolean; play_product_id?: string }
 type AuthMode = 'signin' | 'signup' | 'reset'
-type ProfileField = Exclude<keyof Profile, '_sourceData'>
+type ProfileField = 'full_name' | 'phone' | 'city' | 'state' | 'address' | 'dob' | 'gender' | 'languages' | 'skills' | 'preferredRoles' | 'preferredHq' | 'ctc' | 'noticePeriod' | 'bio'
 
 const C = {
   ink: '#172554', muted: '#64748b', brand: '#1748dc', brandDeep: '#1033a8',
@@ -36,15 +39,97 @@ const C = {
 const TABS: { id: TabKey; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'home', label: 'Home', icon: 'home-outline' },
   { id: 'priority', label: 'Priority', icon: 'star-outline' },
-  { id: 'help', label: 'AI Help', icon: 'chatbubble-ellipses-outline' },
+  { id: 'applications', label: 'Applied', icon: 'document-text-outline' },
+  { id: 'support', label: 'Support', icon: 'help-circle-outline' },
   { id: 'account', label: 'Account', icon: 'person-circle-outline' },
   { id: 'plans', label: 'Passes', icon: 'ticket-outline' },
 ]
+const JOB_CATEGORY_FILTERS = [
+  { label: 'All', categories: [] as string[], terms: [] as string[] },
+  { label: 'Medical Rep', categories: ['MR'], terms: ['medical rep', 'medical representative'] },
+  { label: 'Area Manager', categories: ['ABM'], terms: ['area manager', 'abm'] },
+  { label: 'Territory Manager', categories: [], terms: ['territory manager', 'territory sales'] },
+  { label: 'Hospital Sales', categories: [], terms: ['hospital sales', 'hospital'] },
+  { label: 'Pharma Marketing', categories: [], terms: ['pharma marketing', 'pharmaceutical marketing'] },
+  ...['Part-time', 'E-commerce', 'Finance', 'Banking', 'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'].map((value) => ({ label: value, categories: [value], terms: [value.toLowerCase()] })),
+]
+const EMPTY_JOB_FILTERS: JobFilterSelection = { category: 'All', location: '', hq: '', experienceLevel: 'Any', jobType: 'Any' }
+const emptyEducation = (): EducationEntry => ({ id: Crypto.randomUUID(), level: '', course: '', institution: '', year: '' })
+const emptyCompany = (): CompanyEntry => ({ id: Crypto.randomUUID(), companyName: '', role: '', hq: '', startDate: '', endDate: '' })
+
+function matchesCategory(job: Vacancy, label: string): boolean {
+  const filter = JOB_CATEGORY_FILTERS.find((item) => item.label === label)
+  if (!filter || label === 'All') return true
+  const category = (job.category ?? '').toLowerCase()
+  const content = `${job.title} ${job.rolePosition ?? ''} ${job.category}`.toLowerCase()
+  return filter.categories.some((item) => category === item.toLowerCase()) || filter.terms.some((term) => term.length <= 3 ? new RegExp(`\b${term}\b`).test(content) : content.includes(term))
+}
+function companyDurationMonths(entry: CompanyEntry, current = false): number | null {
+  const parse = (value: string) => {
+    const match = value.trim().match(/^([0-9]{1,2})[/-]([0-9]{4})$|^([0-9]{4})-([0-9]{1,2})$|^([0-9]{4})$/)
+    if (!match) return null
+    const year = Number(match[2] || match[3] || match[5])
+    const month = Number(match[1] || match[4] || 1)
+    return year >= 1900 && year <= 2200 && month >= 1 && month <= 12 ? year * 12 + month - 1 : null
+  }
+  const start = parse(entry.startDate)
+  const end = current ? new Date().getFullYear() * 12 + new Date().getMonth() : parse(entry.endDate)
+  return start === null || end === null || end < start ? null : end - start + 1
+}
+function legacyDurationMonths(value?: string): number | null {
+  const text = (value ?? '').toLowerCase()
+  const years = Number(text.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:years?|yrs?)/)?.[1] ?? 0)
+  const months = Number(text.match(/([0-9]+)\s*(?:months?|mos?)/)?.[1] ?? 0)
+  const total = Math.round(years * 12 + months)
+  return total > 0 ? total : null
+}
+function resolvedCompanyMonths(entry: CompanyEntry, current = false): number | null {
+  return companyDurationMonths(entry, current) ?? legacyDurationMonths(entry.duration)
+}
+function formatDuration(months: number | null): string {
+  if (months === null) return 'Add valid dates to calculate'
+  const years = Math.floor(months / 12), remainingMonths = months % 12
+  if (!years && !remainingMonths) return 'Less than 1 month'
+  return [years ? `${years} yr${years === 1 ? '' : 's'}` : '', remainingMonths ? `${remainingMonths} mo${remainingMonths === 1 ? '' : 's'}` : ''].filter(Boolean).join(' ')
+}
+function educationSummary(entries: EducationEntry[]): string {
+  return entries.filter((item) => item.level || item.course || item.institution || item.year)
+    .map((item) => [item.level, item.course, item.institution, item.year].filter(Boolean).join(' · ')).join('\n')
+}
+function experienceSummary(status: 'fresher' | 'experienced', current: CompanyEntry, previous: CompanyEntry[]): string {
+  if (status === 'fresher') return 'Fresher'
+  const entries = [current, ...previous]
+  const durations = [resolvedCompanyMonths(current, true), ...previous.map((entry) => resolvedCompanyMonths(entry))]
+  const months = durations.filter((value): value is number => value !== null).reduce((sum, value) => sum + value, 0)
+  if (!months) return entries.some((entry) => entry.companyName || entry.role || entry.startDate) ? 'Add dates to calculate' : 'Experienced'
+  return `Experienced · ${formatDuration(months)}`
+}
+function matchesJobFilters(job: Vacancy, filters: JobFilterSelection): boolean {
+  if (!matchesCategory(job, filters.category)) return false
+  if (filters.location && !job.location.toLowerCase().includes(filters.location.trim().toLowerCase())) return false
+  if (filters.hq && !(job.hq ?? '').toLowerCase().includes(filters.hq.trim().toLowerCase())) return false
+  const experience = (job.experience ?? '').toLowerCase()
+  const fresherPosting = /fresher|entry.level|no experience|(?:^|[^0-9])0\s*(?:years?|yrs?)/.test(experience)
+  if (filters.experienceLevel === 'Fresher' && !fresherPosting) return false
+  if (filters.experienceLevel === 'Experienced' && (!experience || fresherPosting)) return false
+  if (filters.jobType !== 'Any') {
+    const rawJob = job as Vacancy & { jobType?: string; employmentType?: string; type?: string; extraFields?: Array<{ label?: string; value?: string }> }
+    const extraType = rawJob.extraFields?.find((item) => /job type|employment type|work type/i.test(item.label ?? ''))?.value
+    const text = [rawJob.jobType, rawJob.employmentType, rawJob.type, extraType, job.title, job.description, job.category]
+      .filter(Boolean).join(' ').toLowerCase().replace(/[–—]/g, '-')
+    const inferred = /part[ -]?time/.test(text) ? 'Part-time' : /intern(ship)?/.test(text) ? 'Internship' : /contract|temporary|fixed.term/.test(text) ? 'Contract' : /full[ -]?time/.test(text) ? 'Full-time' : 'Full-time'
+    if (inferred !== filters.jobType) return false
+  }
+  return true
+}
 
 export default function App() {
   const { width } = useWindowDimensions()
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
+  const [accountBlocked, setAccountBlocked] = useState<{ reason: string; checked: boolean } | null>(null)
+  const [accessChecking, setAccessChecking] = useState(false)
+  const accountBlockedRef = useRef(false)
   const [authMode, setAuthMode] = useState<AuthMode>('signin')
   const [staffPortal, setStaffPortal] = useState<'admin' | 'vacancy' | null>(null)
   const [email, setEmail] = useState('')
@@ -66,7 +151,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [selectedJob, setSelectedJob] = useState<Vacancy | null>(null)
   const [search, setSearch] = useState('')
-  const [cityFilter, setCityFilter] = useState('')
+  const [jobFilters, setJobFilters] = useState<JobFilterSelection>(EMPTY_JOB_FILTERS)
   const [profile, setProfile] = useState<Profile>({})
   const [profileBusy, setProfileBusy] = useState(false)
   const [resumes, setResumes] = useState<ResumeRecord[]>([])
@@ -74,6 +159,10 @@ export default function App() {
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [plans, setPlans] = useState<Plan[]>([])
+  const [plansLoading, setPlansLoading] = useState(false)
+  const [plansError, setPlansError] = useState('')
+  const [entitlementLoading, setEntitlementLoading] = useState(false)
+  const [entitlementError, setEntitlementError] = useState('')
   const [subscribedUntil, setSubscribedUntil] = useState<string | null>(null)
   const [suggestOpen, setSuggestOpen] = useState(false)
   const [suggestBusy, setSuggestBusy] = useState(false)
@@ -88,14 +177,51 @@ export default function App() {
     finally { setJobsLoading(false); setRefreshing(false) }
   }, [])
 
+  const verifyAccountAccess = useCallback(async (nextSession: Session | null) => {
+    if (!nextSession || nextSession.user.app_metadata?.role === 'admin' || nextSession.user.app_metadata?.role === 'vacancy_editor') {
+      setAccessChecking(false)
+      return
+    }
+    setAccessChecking(true)
+    try {
+      const { data, error } = await supabase.rpc('get_my_account_access')
+      if (error) throw error
+      const access = data && typeof data === 'object' ? data as { isBlocked?: boolean; blockedReason?: string | null } : {}
+      if (access.isBlocked) {
+        accountBlockedRef.current = true
+        setAccountBlocked({ reason: access.blockedReason || 'This account is blocked. Contact support for assistance.' , checked: true })
+        setSession(null)
+        await supabase.auth.signOut({ scope: 'local' })
+      } else {
+        accountBlockedRef.current = false
+        setAccountBlocked(null)
+      }
+    } catch (cause) {
+      // Fail closed on an unavailable access check; retry automatically on app resume.
+      console.warn('Could not verify account access:', cause)
+      accountBlockedRef.current = true
+      setAccountBlocked({ reason: 'We could not verify this account’s access right now. Please reconnect and try again, or contact support.', checked: false })
+    } finally { setAccessChecking(false) }
+  }, [])
+
   useEffect(() => {
     let mounted = true
-    void supabase.auth.getSession().then(({ data }) => { if (mounted) { setSession(data.session); setAuthLoading(false) } })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (mounted) { setSession(nextSession); setAuthLoading(false) }
+    void supabase.auth.getSession().then(({ data }) => {
+      if (mounted) { setSession(data.session); setAuthLoading(false); void verifyAccountAccess(data.session) }
     })
-    return () => { mounted = false; listener.subscription.unsubscribe() }
-  }, [])
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (mounted) {
+        if (!nextSession && accountBlockedRef.current) { setAuthLoading(false); return }
+        setSession(nextSession); setAuthLoading(false)
+        if (nextSession) void verifyAccountAccess(nextSession)
+        else setAccessChecking(false)
+      }
+    })
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void supabase.auth.getSession().then(({ data }) => { if (mounted && data.session) void verifyAccountAccess(data.session) })
+    })
+    return () => { mounted = false; listener.subscription.unsubscribe(); appState.remove() }
+  }, [verifyAccountAccess])
 
   useEffect(() => {
     if (!session) { setJobs([]); return }
@@ -108,22 +234,49 @@ export default function App() {
 
   async function loadProfile() {
     if (!session?.user.id) return
-    const { data } = await supabase.from('job_profiles').select('data').eq('user_id', session.user.id).maybeSingle()
+    const { data, error } = await supabase.from('job_profiles').select('data').eq('user_id', session.user.id).maybeSingle()
+    if (error) { Alert.alert('Profile unavailable', error.message); return }
     const saved = data?.data && typeof data.data === 'object' ? data.data as Record<string, unknown> : {}
     const text = (key: string) => typeof saved[key] === 'string' ? saved[key] as string : Array.isArray(saved[key]) ? (saved[key] as unknown[]).filter((v): v is string => typeof v === 'string').join(', ') : ''
-    const listText = (key: 'education' | 'experience') => {
-      const value = saved[key]
-      if (typeof value === 'string') return value
-      if (!Array.isArray(value)) return ''
-      return value.map((item) => {
-        if (!item || typeof item !== 'object') return ''
-        const row = item as Record<string, unknown>
-        return [row.degree ?? row.title, row.field ?? row.company, row.institution ?? row.duration, row.year, row.description].filter(Boolean).join(' · ')
-      }).filter(Boolean).join('\n')
+    const valueText = (value: unknown) => typeof value === 'string' ? value : ''
+    const savedEducation = Array.isArray(saved.education) ? saved.education : []
+    const educationEntries: EducationEntry[] = savedEducation.map((item, index) => {
+      const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      return { id: valueText(row.id) || `education-${index}-${Crypto.randomUUID()}`, level: valueText(row.level) || valueText(row.degree), course: valueText(row.course) || valueText(row.field), institution: valueText(row.institution), year: valueText(row.year) || valueText(row.passoutYear) }
+    })
+    if (!educationEntries.length && typeof saved.education === 'string') {
+      educationEntries.push(...(saved.education as string).split(/\n/).filter(Boolean).map((line, index) => {
+        const [level = '', course = '', institution = '', year = ''] = line.split('·').map((part) => part.trim())
+        return { id: `education-legacy-${index}`, level, course, institution, year }
+      }))
     }
+    const savedExperience = Array.isArray(saved.experience) ? saved.experience : []
+    const experienceRows: CompanyEntry[] = savedExperience.map((item, index) => {
+      const row = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+      return { id: valueText(row.id) || `experience-${index}-${Crypto.randomUUID()}`, companyName: valueText(row.companyName) || valueText(row.company), role: valueText(row.role) || valueText(row.title), hq: valueText(row.hq) || valueText(row.location), startDate: valueText(row.startDate), endDate: valueText(row.endDate), duration: valueText(row.duration), description: valueText(row.description), isCurrent: row.isCurrent === true || row.current === true }
+    })
+    const savedCurrent = saved.currentCompany && typeof saved.currentCompany === 'object' ? saved.currentCompany as Record<string, unknown> : null
+    const embeddedCurrent = experienceRows.find((item) => item.isCurrent)
+    const currentCompany: CompanyEntry = savedCurrent || embeddedCurrent ? {
+      id: valueText(savedCurrent?.id) || embeddedCurrent?.id || Crypto.randomUUID(),
+      companyName: valueText(savedCurrent?.companyName) || embeddedCurrent?.companyName || '',
+      role: valueText(savedCurrent?.role) || embeddedCurrent?.role || '',
+      hq: valueText(savedCurrent?.hq) || embeddedCurrent?.hq || '',
+      startDate: valueText(savedCurrent?.startDate) || embeddedCurrent?.startDate || '',
+      endDate: 'Present', duration: valueText(savedCurrent?.duration) || embeddedCurrent?.duration,
+      description: valueText(savedCurrent?.description) || embeddedCurrent?.description, isCurrent: true,
+    } : emptyCompany()
+    const previousCompanies = experienceRows.filter((item) => item !== embeddedCurrent && !item.isCurrent)
+    const workStatus: 'fresher' | 'experienced' = saved.workStatus === 'fresher' || saved.workStatus === 'experienced'
+      ? saved.workStatus : experienceRows.length || savedCurrent ? 'experienced' : 'fresher'
+    const derivedRole = text('currentRole') || (workStatus === 'fresher' ? 'Fresher' : currentCompany.role)
+    const derivedEducation = educationSummary(educationEntries) || (typeof saved.education === 'string' ? saved.education : '')
+    const derivedExperience = experienceSummary(workStatus, currentCompany, previousCompanies)
     setProfile({
-      ...Object.fromEntries(['full_name','phone','city','state','address','dob','gender','languages','skills','preferredRoles','ctc','noticePeriod','bio'].map((key) => [key, text(key)])),
-      education: listText('education'), experience: listText('experience'), _sourceData: saved,
+      ...Object.fromEntries(['full_name','phone','city','state','address','dob','gender','languages','skills','preferredRoles','currentHq','preferredHq','ctc','noticePeriod','bio'].map((key) => [key, text(key)])),
+      currentRole: derivedRole, currentHq: text('currentHq') || currentCompany.hq,
+      education: derivedEducation, experience: derivedExperience,
+      educationEntries, workStatus, currentCompany, previousCompanies, _sourceData: saved,
     })
     const path = typeof saved.photoPath === 'string' ? saved.photoPath : ''
     setPhotoUrl(null)
@@ -134,14 +287,24 @@ export default function App() {
   }
 
   async function loadPlans() {
-    const { data, error } = await supabase.from('billing_plans').select('id,title,days,amount_paise,tagline,popular,play_product_id').eq('active', true).order('days')
-    if (!error && Array.isArray(data)) setPlans(data as Plan[])
+    setPlansLoading(true); setPlansError('')
+    try {
+      const { data, error } = await supabase.from('billing_plans').select('id,title,days,amount_paise,tagline,popular,play_product_id').eq('active', true).order('days')
+      if (error) throw error
+      setPlans(Array.isArray(data) ? data as Plan[] : [])
+    } catch (error) { setPlansError(error instanceof Error ? error.message : 'Plan pricing could not be loaded.') }
+    finally { setPlansLoading(false) }
   }
 
   async function loadEntitlement() {
     if (!session?.user.id) return
-    const { data, error } = await supabase.from('user_accounts').select('subscribed_until').eq('user_id', session.user.id).maybeSingle()
-    setSubscribedUntil(!error && data?.subscribed_until && new Date(data.subscribed_until).getTime() > Date.now() ? data.subscribed_until : null)
+    setEntitlementLoading(true); setEntitlementError('')
+    try {
+      const { data, error } = await supabase.from('user_accounts').select('subscribed_until').eq('user_id', session.user.id).maybeSingle()
+      if (error) throw error
+      setSubscribedUntil(data?.subscribed_until && new Date(data.subscribed_until).getTime() > Date.now() ? data.subscribed_until : null)
+    } catch (error) { setEntitlementError(error instanceof Error ? error.message : 'Pass status could not be synced.') }
+    finally { setEntitlementLoading(false) }
   }
 
   async function submitAuth() {
@@ -193,7 +356,8 @@ export default function App() {
 
   async function loadResumes() {
     const { data, error } = await supabase.from('resume_documents').select('id,file_name,mime_type,size_bytes,storage_path,uploaded_at,expires_at').order('uploaded_at', { ascending: false }).limit(20)
-    if (!error && Array.isArray(data)) setResumes(data as ResumeRecord[])
+    if (error) Alert.alert('Resumes unavailable', error.message)
+    else setResumes(Array.isArray(data) ? data as ResumeRecord[] : [])
   }
 
   async function pickResume() {
@@ -223,7 +387,8 @@ export default function App() {
   async function openResume(resume: ResumeRecord) {
     const { data, error } = await supabase.storage.from('resumes').createSignedUrl(resume.storage_path, 300, { download: resume.file_name })
     if (error || !data?.signedUrl) { Alert.alert('Resume unavailable',error?.message ?? 'A private download link could not be created.'); return }
-    await Linking.openURL(data.signedUrl)
+    try { await Linking.openURL(data.signedUrl) }
+    catch { Alert.alert('Could not open resume', 'Install a compatible document viewer and try again.') }
   }
 
   async function removeResume(resume: ResumeRecord) {
@@ -239,15 +404,33 @@ export default function App() {
   async function saveProfile() {
     if (!session?.user.id) return
     setProfileBusy(true)
-    const { _sourceData, education, experience, ...fields } = profile
-    const originalListText = (key: 'education'|'experience') => Array.isArray(_sourceData?.[key]) ? (_sourceData[key] as Record<string,unknown>[]).map((row)=>[row.degree??row.title,row.field??row.company,row.institution??row.duration,row.year,row.description].filter(Boolean).join(' · ')).filter(Boolean).join('\n') : ''
-    const educationValue = education === originalListText('education') ? _sourceData?.education : education?.trim() ? education.split('\n').map((line,index)=>{const parts=line.split('·').map((part)=>part.trim());return {id:`expo-education-${index}`,degree:parts[0]??'',institution:parts[1]??'',year:parts[2]??'',field:''}}).filter((row)=>row.degree) : []
-    const experienceValue = experience === originalListText('experience') ? _sourceData?.experience : experience?.trim() ? experience.split('\n').map((line,index)=>({ id:`expo-experience-${index}`, title:line.trim(), company:'', duration:'', description:'' })).filter((row)=>row.title) : []
+    const { _sourceData, education, experience, educationEntries = [], workStatus = 'fresher', currentCompany = emptyCompany(), previousCompanies = [], ...fields } = profile
+    const educationValue = educationEntries.filter((entry) => entry.level || entry.course || entry.institution || entry.year).map((entry) => ({
+      id: entry.id, degree: entry.level, level: entry.level, field: entry.course, course: entry.course, institution: entry.institution, year: entry.year,
+    }))
+    const hasCurrentCompany = Boolean(currentCompany.companyName || currentCompany.role || currentCompany.hq || currentCompany.startDate)
+    const currentValue = workStatus === 'experienced' && hasCurrentCompany ? {
+      id: currentCompany.id, title: currentCompany.role, role: currentCompany.role, company: currentCompany.companyName,
+      companyName: currentCompany.companyName, hq: currentCompany.hq, startDate: currentCompany.startDate, endDate: 'Present',
+      duration: companyDurationMonths(currentCompany, true) === null ? currentCompany.duration ?? '' : formatDuration(resolvedCompanyMonths(currentCompany, true)), description: currentCompany.description ?? '', isCurrent: true,
+    } : null
+    const previousValues = workStatus === 'experienced' ? previousCompanies.filter((entry) => entry.companyName || entry.role || entry.hq || entry.startDate || entry.endDate).map((entry) => ({
+      id: entry.id, title: entry.role, role: entry.role, company: entry.companyName, companyName: entry.companyName,
+      hq: entry.hq, startDate: entry.startDate, endDate: entry.endDate,
+      duration: resolvedCompanyMonths(entry) === null ? entry.duration ?? '' : formatDuration(resolvedCompanyMonths(entry)),
+      description: entry.description ?? '', isCurrent: false,
+    })) : []
+    const experienceValue = [...(currentValue ? [currentValue] : []), ...previousValues]
+    const roleForSave = workStatus === 'fresher' ? 'Fresher' : currentCompany.role.trim() || fields.currentRole || ''
+    const educationText = educationSummary(educationEntries)
+    const experienceText = experienceSummary(workStatus, currentCompany, previousCompanies)
     const savedData: Record<string, unknown> = {
       ...(_sourceData ?? {}), ...fields, email: session.user.email ?? '', tagline: 'Job Seeker',
       languages: (profile.languages ?? '').split(/[,;\n]/).map((v) => v.trim()).filter(Boolean),
       skills: (profile.skills ?? '').split(/[,;\n]/).map((v) => v.trim()).filter(Boolean),
       preferredRoles: (profile.preferredRoles ?? '').split(/[,;\n]/).map((v) => v.trim()).filter(Boolean),
+      currentRole: roleForSave, currentHq: workStatus === 'experienced' ? currentCompany.hq.trim() : '',
+      workStatus, currentCompany: currentValue ? { ...currentCompany, endDate: 'Present', isCurrent: true } : null,
       education: educationValue, experience: experienceValue,
     }
     const { error } = await supabase.from('job_profiles').upsert({
@@ -256,7 +439,7 @@ export default function App() {
     setProfileBusy(false)
     if (!error) {
       if (typeof _sourceData?.photoPath === 'string' && _sourceData.photoPath && _sourceData.photoPath !== profile.photoPath) await supabase.storage.from('profile-photos').remove([_sourceData.photoPath])
-      setProfile((current)=>({...current,_sourceData:savedData}))
+      setProfile((current)=>({...current,currentRole:roleForSave,currentHq:workStatus === 'experienced' ? currentCompany.hq.trim() : '',education:educationText,experience:experienceText,_sourceData:savedData}))
     }
     Alert.alert(error ? 'Profile not saved' : 'Saved', error?.message ?? 'Your profile is saved to your account.')
   }
@@ -301,7 +484,7 @@ export default function App() {
   }
 
   async function openApplications() {
-    setAccountPanel('applications'); setPanelBusy(true)
+    setPanelBusy(true)
     const { data, error } = await supabase.rpc('list_my_applications')
     setPanelBusy(false)
     if (error) Alert.alert('Applications unavailable', error.message)
@@ -309,10 +492,10 @@ export default function App() {
   }
 
   async function openRequests() {
-    setAccountPanel('requests'); setPanelBusy(true)
-    const { data, error } = await supabase.from('support_requests').select('id,kind,subject,status,admin_reply,created_at').order('created_at', { ascending: false }).limit(100)
+    setPanelBusy(true)
+    const { data, error } = await supabase.from('support_requests').select('id,kind,subject,message,details,status,admin_reply,created_at').order('created_at', { ascending: false }).limit(100)
     setPanelBusy(false)
-    if (error) Alert.alert('Requests unavailable', error.message)
+    if (error) Alert.alert('Tickets unavailable', error.message)
     else setRequests(Array.isArray(data) ? data as NativeRequest[] : [])
   }
 
@@ -331,16 +514,31 @@ export default function App() {
     if (error) Alert.alert('Notifications unavailable', error.message)
   }
 
-  async function createSupportRequest(message = 'The user requested help from the Expo app.') {
+  async function refreshCurrentView() {
+    setRefreshing(true)
+    try {
+      if (accountPanel === 'notifications') await openNotifications()
+      else if (tab === 'applications') await openApplications()
+      else if (tab === 'support') await openRequests()
+      else if (tab === 'account') await Promise.all([loadProfile(), loadResumes()])
+      else if (tab === 'plans') await Promise.all([loadPlans(), loadEntitlement()])
+      else await refreshJobs()
+    } finally { setRefreshing(false) }
+  }
+
+  async function submitSupportTicket(subject: string, category: string, message: string) {
     const { data: auth } = await supabase.auth.getUser()
-    if (!auth.user) return
+    if (!auth.user) { Alert.alert('Sign in required', 'Sign in to submit a support ticket.'); return false }
+    if (subject.trim().length < 3 || message.trim().length < 10) { Alert.alert('Check ticket details', 'Enter a subject (at least 3 characters) and description (at least 10 characters).'); return false }
     const { error } = await supabase.rpc('create_support_request', {
-      p_kind: 'support', p_subject: 'Support request from Expo app',
-      p_message: message.slice(0,1500), p_reason_code: null, p_payment_id: null,
-      p_details: { name: profile.full_name || auth.user.user_metadata?.name || '', accountEmail: auth.user.email ?? '', phone: profile.phone ?? '', city: profile.city ?? '', client: 'expo' },
+      p_kind: 'support', p_subject: subject.trim().slice(0,160),
+      p_message: message.trim().slice(0,4000), p_reason_code: null, p_payment_id: null,
+      p_details: { category, name: profile.full_name || auth.user.user_metadata?.name || '', accountEmail: auth.user.email ?? '', phone: profile.phone ?? '', city: profile.city ?? '', client: 'expo' },
     })
-    if (error) Alert.alert('Support request failed', error.message)
-    else { Alert.alert('Request submitted', 'Your support request is saved. You can track replies under My requests.'); void openRequests() }
+    if (error) { Alert.alert('Ticket submission failed', error.message); return false }
+    await openRequests()
+    Alert.alert('Ticket raised', 'Your request is saved. Track its status and admin replies in Support.')
+    return true
   }
 
   async function submitSuggestion() {
@@ -361,7 +559,7 @@ export default function App() {
   }
 
   async function startApplication(job: Vacancy, destination: string, channel: 'whatsapp' | 'email', contactName: string) {
-    const educationComplete = (profile.education ?? '').split('\n').some((line) => line.split('·').slice(0,3).every((part) => part.trim().length > 0))
+    const educationComplete = (profile.educationEntries ?? []).some((entry) => Boolean(entry.level.trim() && entry.course.trim() && entry.institution.trim() && entry.year.trim())) || (profile.education ?? '').split('\n').some((line) => line.split('·').slice(0,3).every((part) => part.trim().length > 0))
     const missing = [
       !profile.full_name?.trim() && 'full name',
       !/^[6-9]\d{9}$/.test(formatMobile(profile.phone)) && 'a valid mobile number',
@@ -369,22 +567,37 @@ export default function App() {
       !profile.languages?.split(/[,;\n]/).some((item) => item.trim()) && 'at least one language',
       !profile.skills?.split(/[,;\n]/).some((item) => item.trim()) && 'at least one skill',
       !profile.preferredRoles?.split(/[,;\n]/).some((item) => item.trim()) && 'a preferred role',
+      !profile.currentRole?.trim() && 'a current role or fresher status',
       !educationComplete && 'education (degree · institution · year)',
       (profile.bio?.trim().length ?? 0) < 20 && 'a profile summary of at least 20 characters',
     ].filter(Boolean)
     if (missing.length) { setTab('account'); Alert.alert('Complete your profile', `Add ${missing.join(', ')} before applying.`); return }
     const subject = `Application for ${job.title} at ${job.company || 'the advertised company'} – ${profile.full_name}`
+    const latestResume = resumes[0]
+    let resumeLink = ''
+    if (latestResume) {
+      const { data: signed, error: resumeError } = await supabase.storage.from('resumes').createSignedUrl(latestResume.storage_path, 3600)
+      if (!resumeError && signed?.signedUrl) resumeLink = signed.signedUrl
+      else Alert.alert('Resume link unavailable', 'Your application will open without a resume link. You can still attach your resume manually.')
+    }
+    const totalExperience = profile.experience?.trim() || 'Not specified'
+    const roleStatus = profile.currentRole?.trim() || (/fresher/i.test(totalExperience) ? 'Fresher' : 'Not specified')
+    const appLink = 'https://play.google.com/store/apps/details?id=in.medrepconnect.app'
     const body = [
-      'Respected Sir/Madam,', '',
-      `I am applying for ${job.title} (${job.location}) through MedRep Connect Pro.`, '',
-      'My profile:',
-      `Name: ${profile.full_name}`, `Email: ${session?.user.email ?? ''}`, `Phone: ${formatMobile(profile.phone)}`,
-      `Location: ${profile.city}, ${profile.state}`, `Education: ${profile.education}`,
-      `Languages: ${profile.languages}`, `Skills: ${profile.skills}`, `Preferred roles: ${profile.preferredRoles}`,
-      profile.experience ? `Experience: ${profile.experience}` : '', profile.ctc ? `Expected CTC: ${profile.ctc}` : '',
-      profile.noticePeriod ? `Notice period: ${profile.noticePeriod}` : '', '', profile.bio ?? '', '',
-      'Thank you for your time and consideration.', `Yours faithfully, ${profile.full_name}`,
-      'Sent via MedRep Connect Pro.',
+      'Dear Sir/Madam,', '',
+      `I am applying for ${job.title} at ${job.company || 'your organization'} (${job.location}) through MedRep Connect Pro.`, '',
+      'Candidate profile',
+      `Full Name: ${profile.full_name}`,
+      `Phone: +91 ${formatMobile(profile.phone)}`,
+      `Email: ${session?.user.email ?? ''}`,
+      `Current Role / Status: ${roleStatus}`,
+      `Total Experience: ${totalExperience}`,
+      `Current HQ: ${profile.currentHq?.trim() || 'Not specified'}`,
+      `Preferred HQ: ${profile.preferredHq?.trim() || job.hq || profile.city || 'Not specified'}`,
+      `Education: ${profile.education?.trim() || 'Not specified'}`,
+      resumeLink ? `Resume link (expires in 1 hour): ${resumeLink}` : '',
+      '', 'Thank you for your time and consideration.', `Regards, ${profile.full_name}`,
+      '', `MedRep Connect Pro app: ${appLink}`,
     ].filter(Boolean).join('\n')
     const to = channel === 'whatsapp' ? whatsappNumber(destination) : destination.trim()
     if (!to) { Alert.alert('Invalid contact','This hiring contact is not available for the selected channel.'); return }
@@ -393,11 +606,10 @@ export default function App() {
       : `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
     try { await Linking.openURL(href) }
     catch { Alert.alert('Could not open app','Install WhatsApp or an email app, then try again.'); return }
-    const latestResume = resumes[0]
     const { error } = await supabase.rpc('record_application', { p_payload: {
       jobId: job.id, jobTitle: job.title, company: job.company, manager: contactName, channel, to,
       applicantName: profile.full_name, applicantEmail: session?.user.email ?? '', subject, body,
-      resumeDocumentId: latestResume?.id, resumeFileName: latestResume?.file_name, sentAt: Date.now(),
+      resumeDocumentId: resumes[0]?.id, resumeFileName: resumes[0]?.file_name, sentAt: Date.now(),
     } })
     if (error) Alert.alert('Application opened', 'Your email or WhatsApp composer is ready, but this attempt could not be added to application history yet.')
   }
@@ -405,36 +617,36 @@ export default function App() {
   const visibleJobs = useMemo(() => {
     const query = search.trim().toLowerCase()
     return jobs.filter((job) => (tab !== 'priority' || job.pinned)
-      && (!query || [job.title, job.rolePosition, job.company, job.location, job.hq].some((value) => value?.toLowerCase().includes(query)))
-      && (!cityFilter || job.location.toLowerCase() === cityFilter.toLowerCase()))
-  }, [jobs, search, cityFilter, tab])
+      && (!query || [job.title, job.rolePosition, job.company, job.location, job.hq, job.division].some((value) => value?.toLowerCase().includes(query)))
+      && matchesJobFilters(job, jobFilters))
+  }, [jobs, search, jobFilters, tab])
 
+  if (authLoading || accessChecking) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
+  if (accountBlocked) return <SafeAreaProvider><ExpoStatusBar style="dark"/><SafeAreaView style={[s.authPage, { padding: 24 }]} edges={['top','bottom','left','right']}><View style={[s.jobCard, { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 14 }]}><Ionicons name="lock-closed" size={38} color={C.brand}/><Text style={s.screenTitle}>Account access restricted</Text><Text style={s.bodyText}>{accountBlocked.reason}</Text><Text style={s.muted}>If you believe this is a mistake, contact MedRep Connect support.</Text><Pressable onPress={() => void Linking.openURL('mailto:akhildivakara@gmail.com?subject=Account%20access%20support')} style={s.primaryButton}><Text style={s.primaryButtonText}>Contact support</Text></Pressable><Pressable onPress={() => { accountBlockedRef.current = false; setAccountBlocked(null); setSession(null); void supabase.auth.signOut({ scope: 'local' }) }} style={{ alignItems: 'center', paddingVertical: 12, borderWidth: 1, borderColor: C.line, borderRadius: 13 }}><Text style={{ color: C.ink, fontWeight: '800' }}>Sign out</Text></Pressable></View></SafeAreaView></SafeAreaProvider>
   if (staffPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><StaffPortal kind={staffPortal} onClose={() => setStaffPortal(null)}/></SafeAreaProvider>
-  if (authLoading) return <SafeAreaProvider><SafeAreaView style={s.center}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
   if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenStaff={setStaffPortal} /></SafeAreaProvider>
 
   return <SafeAreaProvider>
     <ExpoStatusBar style="dark" />
-    <SafeAreaView style={s.app} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={s.app} edges={['top', 'bottom', 'left', 'right']}>
       <View style={s.header}>
         {accountPanel !== 'main' ? <Pressable onPress={() => setAccountPanel('main')} style={s.iconButton} accessibilityLabel="Back"><Ionicons name="arrow-back" size={20} color={C.ink} /></Pressable> : null}
         <Image source={require('./assets/icon.png')} style={s.brandMark} accessibilityLabel="MedRep Connect Pro logo" />
         <View style={{ flex: 1 }}><Text style={s.brandName}>MedRep <Text style={{ color: C.brand }}>Connect Pro</Text></Text><Text style={s.brandSub}>Trusted pharma opportunities</Text></View>
         {accountPanel === 'main' && tab === 'home' && <Pressable onPress={() => setSuggestOpen(true)} style={s.headerAction}><Ionicons name="add" size={19} color={C.brand} /><Text style={s.headerActionText}>Post vacancy</Text></Pressable>}
         {accountPanel === 'main' && <Pressable onPress={() => void openNotifications()} style={s.iconButton} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} color={C.ink} /></Pressable>}
-        {accountPanel === 'main' && <Pressable onPress={() => void refreshJobs()} style={s.iconButton} accessibilityLabel="Refresh jobs"><Ionicons name="refresh" size={20} color={C.ink} /></Pressable>}
+        {<Pressable disabled={refreshing || jobsLoading} onPress={() => void refreshCurrentView()} style={s.iconButton} accessibilityLabel="Refresh current screen">{refreshing || jobsLoading ? <ActivityIndicator size="small" color={C.brand} /> : <Ionicons name="refresh" size={20} color={C.ink} />}</Pressable>}
       </View>
       <View style={[s.content, { maxWidth: contentMax }]}>
-        {accountPanel === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} />}
-        {accountPanel === 'requests' && <RequestsPanel rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={() => Alert.alert('Contact support', 'Send a support request to the MedRep Connect Pro team?', [{ text: 'Cancel', style: 'cancel' }, { text: 'Send request', onPress: () => void createSupportRequest() }])} />}
         {accountPanel === 'notifications' && <NotificationsScreen rows={notifications} loading={panelBusy} onRefresh={() => void openNotifications()} />}
-        {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, jobsLoading, jobsError, refreshing, search, setSearch, cityFilter, setCityFilter, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
-        {accountPanel === 'main' && tab === 'help' && <HelpScreen onCreateSupport={createSupportRequest} />}
-        {accountPanel === 'main' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', onApplications: () => void openApplications(), onRequests: () => void openRequests(), resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume, onOpenStaff: setStaffPortal }} />}
-        {accountPanel === 'main' && tab === 'plans' && <PlansScreen plans={plans} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
+        {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, jobsLoading, jobsError, refreshing, search, setSearch, jobFilters, setJobFilters, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
+        {accountPanel === 'main' && tab === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} />}
+        {accountPanel === 'main' && tab === 'support' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
+        {accountPanel === 'main' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
+        {accountPanel === 'main' && tab === 'plans' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
       </View>
-      <NativeContentAds enabled={accountPanel === 'main' && ['home','priority','help','account'].includes(tab)} />
-      <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id) }} style={s.tabItem}><Ionicons name={item.icon} size={22} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
+      <NativeContentAds enabled={accountPanel === 'main' && ['home','priority','account'].includes(tab)} />
+      <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id); if (item.id === 'applications') void openApplications(); if (item.id === 'support') void openRequests() }} style={s.tabItem}><Ionicons name={item.icon} size={20} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
     </SafeAreaView>
     <JobSheet job={selectedJob} onClose={() => setSelectedJob(null)} onApply={startApplication} onWatchAd={watchCompanyAd} adBusy={Boolean(selectedJob && rewardBusyJobId === selectedJob.id)} onViewPlans={() => { setSelectedJob(null); setAccountPanel('main'); setTab('plans') }} onUnlockSingle={buySingleJobAccess} singleUnlockBusy={Boolean(selectedJob && singleUnlockBusyId === selectedJob.id)} />
     <SuggestionSheet open={suggestOpen} data={suggest} setData={setSuggest} busy={suggestBusy} onClose={() => setSuggestOpen(false)} onSubmit={submitSuggestion} />
@@ -446,9 +658,29 @@ function AuthScreen(props: {
   password: string; setPassword: (value: string) => void; fullName: string; setFullName: (value: string) => void;
   authBusy: boolean; authError: string; submitAuth: () => void; onOpenStaff: (kind: 'admin' | 'vacancy') => void
 }) {
-  return <SafeAreaView style={s.authPage} edges={['top','bottom']}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.authWrap}>
+  const logoTapCount = useRef(0)
+  const logoTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    logoTapCount.current = 0
+    if (logoTapTimer.current) clearTimeout(logoTapTimer.current)
+    logoTapTimer.current = null
+  }, [props.authMode])
+  useEffect(() => () => { if (logoTapTimer.current) clearTimeout(logoTapTimer.current) }, [])
+  function onLogoTap() {
+    if (props.authMode !== 'signin') return
+    logoTapCount.current += 1
+    if (logoTapTimer.current) clearTimeout(logoTapTimer.current)
+    if (logoTapCount.current >= 5) {
+      logoTapCount.current = 0
+      logoTapTimer.current = null
+      props.onOpenStaff('admin')
+      return
+    }
+    logoTapTimer.current = setTimeout(() => { logoTapCount.current = 0; logoTapTimer.current = null }, 2500)
+  }
+  return <SafeAreaView style={s.authPage} edges={['top','bottom','left','right']}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.authWrap}>
     <ScrollView contentContainerStyle={s.authScroll} keyboardShouldPersistTaps="handled">
-      <View style={s.authHero}><Image source={require('./assets/icon.png')} style={s.heroLogo} accessibilityLabel="MedRep Connect Pro logo" /><Text style={s.heroTitle}>A better way to move your pharma career forward.</Text><Text style={s.heroText}>Discover trusted opportunities, connect with hiring teams and keep your profile ready to apply.</Text></View>
+      <View style={s.authHero}><Pressable onPress={onLogoTap} accessibilityRole="button" accessibilityLabel="MedRep Connect Pro logo"><Image source={require('./assets/icon.png')} style={s.heroLogo} accessibilityLabel="MedRep Connect Pro logo" /></Pressable><Text style={s.heroTitle}>A better way to move your pharma career forward.</Text><Text style={s.heroText}>Discover trusted opportunities, connect with hiring teams and keep your profile ready to apply.</Text></View>
       <View style={s.authCard}>{props.authMode !== 'reset' ? <View style={s.authToggle}><Pressable onPress={() => props.setAuthMode('signin')} style={[s.toggleItem, props.authMode === 'signin' && s.toggleActive]}><Text style={[s.toggleText, props.authMode === 'signin' && s.toggleTextActive]}>Sign in</Text></Pressable><Pressable onPress={() => props.setAuthMode('signup')} style={[s.toggleItem, props.authMode === 'signup' && s.toggleActive]}><Text style={[s.toggleText, props.authMode === 'signup' && s.toggleTextActive]}>Create account</Text></Pressable></View> : <Text style={s.cardTitle}>Reset your password</Text>}
         {props.authMode === 'signup' && <Field label="Your name" value={props.fullName} onChangeText={props.setFullName} placeholder="Full name" />}
         <Field label="Email address" value={props.email} onChangeText={props.setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
@@ -456,7 +688,7 @@ function AuthScreen(props: {
         {props.authError ? <Text style={s.errorText}>{props.authError}</Text> : null}
         <PrimaryButton title={props.authBusy ? 'Please wait…' : props.authMode === 'signin' ? 'Sign in' : props.authMode === 'signup' ? 'Create account' : 'Send reset link'} onPress={props.submitAuth} disabled={props.authBusy} />
         {props.authMode === 'signin' ? <Pressable onPress={() => props.setAuthMode('reset')}><Text style={s.linkText}>Forgot password?</Text></Pressable> : <Pressable onPress={() => props.setAuthMode('signin')}><Text style={s.linkText}>Back to sign in</Text></Pressable>}
-        <Text style={s.smallCenter}>Your profile and application history stay linked to your account.</Text><View style={{flexDirection:'row',justifyContent:'center',gap:16}}><Pressable onPress={()=>props.onOpenStaff('admin')}><Text style={s.linkText}>Admin login</Text></Pressable><Pressable onPress={()=>props.onOpenStaff('vacancy')}><Text style={s.linkText}>Vacancy login</Text></Pressable></View>
+        <Text style={s.smallCenter}>Your profile and application history stay linked to your account.</Text><Pressable onPress={()=>props.onOpenStaff('vacancy')}><Text style={s.linkText}>Vacancy team sign in</Text></Pressable>
       </View>
       <Text style={s.authFoot}>MEDREP CONNECT PRO  ·  JOBS THAT MOVE YOU FORWARD</Text>
     </ScrollView>
@@ -465,18 +697,54 @@ function AuthScreen(props: {
 
 function JobsScreen(props: {
   tab: TabKey; jobs: Vacancy[]; visibleJobs: Vacancy[]; jobsLoading: boolean; jobsError: string; refreshing: boolean; search: string; setSearch: (v: string) => void;
-  cityFilter: string; setCityFilter: (v: string) => void; setRefreshing: (v: boolean) => void; refreshJobs: () => void; onSelect: (job: Vacancy) => void
+  jobFilters: JobFilterSelection; setJobFilters: React.Dispatch<React.SetStateAction<JobFilterSelection>>; setRefreshing: (v: boolean) => void; refreshJobs: () => void; onSelect: (job: Vacancy) => void
 }) {
-  const cities = [...new Set(props.jobs.map((job) => job.location).filter(Boolean))].sort()
-  return <View style={{ flex: 1 }}>
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [draftFilters, setDraftFilters] = useState<JobFilterSelection>(props.jobFilters)
+  function openFilters() { setDraftFilters(props.jobFilters); setFiltersOpen(true) }
+  function applyFilters() { props.setJobFilters(draftFilters); setFiltersOpen(false) }
+  function resetFilters() { setDraftFilters(EMPTY_JOB_FILTERS); props.setJobFilters(EMPTY_JOB_FILTERS); setFiltersOpen(false) }
+  return <View style={{ flex: 1, minHeight: 0 }}>
     <View style={s.titleRow}><View><Text style={s.screenTitle}>{props.tab === 'priority' ? 'Priority jobs' : 'Find your next role'}</Text><Text style={s.screenSub}>{props.visibleJobs.length} verified opening{props.visibleJobs.length === 1 ? '' : 's'}</Text></View><View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>LIVE</Text></View></View>
-    <View style={s.searchBox}><Ionicons name="search" size={19} color={C.muted} /><TextInput value={props.search} onChangeText={props.setSearch} placeholder="Search roles, companies, cities" placeholderTextColor="#94a3b8" style={s.searchInput} returnKeyType="search" />{props.search ? <Pressable onPress={() => props.setSearch('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}</View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}><FilterChip label="All cities" active={!props.cityFilter} onPress={() => props.setCityFilter('')} />{cities.map((city) => <FilterChip key={city} label={city} active={props.cityFilter === city} onPress={() => props.setCityFilter(props.cityFilter === city ? '' : city)} />)}</ScrollView>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={[s.searchBox, { flex: 1, minWidth: 0 }]}><Ionicons name="search" size={19} color={C.muted} /><TextInput value={props.search} onChangeText={props.setSearch} placeholder="Search roles, companies, cities" placeholderTextColor="#94a3b8" style={s.searchInput} returnKeyType="search" />{props.search ? <Pressable onPress={() => props.setSearch('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}</View>
+      <Pressable onPress={openFilters} accessibilityRole="button" accessibilityLabel="Open job filters" style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: C.brand, backgroundColor: C.white }}><Ionicons name="options-outline" size={17} color={C.brand}/><Text style={{ color: C.brand, fontSize: 12, fontWeight: '800' }}>Filter</Text></Pressable>
+    </View>
+    <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0, height: 48 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: 2 }}>
+      {JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={props.jobFilters.category === item.label} onPress={() => props.setJobFilters((current) => ({ ...current, category: item.label }))} />)}
+    </ScrollView>
     {props.jobsLoading && !props.jobs.length ? <View style={s.center}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Loading verified vacancies…</Text></View> : null}
     {props.jobsError ? <View style={s.errorCard}><Ionicons name="cloud-offline-outline" size={24} color={C.red} /><Text style={s.errorTitle}>Couldn’t load vacancies</Text><Text style={s.muted}>{props.jobsError}</Text><PrimaryButton title="Try again" onPress={props.refreshJobs} /></View> : null}
-    {!props.jobsLoading && !props.jobsError && props.visibleJobs.length === 0 ? <View style={s.empty}><View style={s.emptyIcon}><Ionicons name="briefcase-outline" size={26} color={C.brand} /></View><Text style={s.emptyTitle}>No matching vacancies yet</Text><Text style={s.muted}>Try another search or refresh the live feed.</Text><Pressable onPress={props.refreshJobs} style={s.textLink}><Text style={s.linkText}>Refresh vacancies</Text></Pressable></View> : null}
-    <FlatList data={props.visibleJobs} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} refreshControl={<RefreshControl refreshing={props.refreshing} onRefresh={() => { props.setRefreshing(true); props.refreshJobs() }} tintColor={C.brand} />} renderItem={({ item }) => <JobCard job={item} onPress={() => props.onSelect(item)} />} />
+    {!props.jobsLoading && !props.jobsError && props.visibleJobs.length === 0 ? <View style={s.empty}><View style={s.emptyIcon}><Ionicons name="briefcase-outline" size={26} color={C.brand} /></View><Text style={s.emptyTitle}>No matching vacancies yet</Text><Text style={s.muted}>Try changing filters or refresh the live feed.</Text><Pressable onPress={props.refreshJobs} style={s.textLink}><Text style={s.linkText}>Refresh vacancies</Text></Pressable></View> : null}
+    <FlatList style={{ flex: 1, minHeight: 0 }} data={props.visibleJobs} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} refreshControl={<RefreshControl refreshing={props.refreshing} onRefresh={() => { props.setRefreshing(true); props.refreshJobs() }} tintColor={C.brand} />} renderItem={({ item }) => <JobCard job={item} onPress={() => props.onSelect(item)} />} />
+    <JobFiltersSheet visible={filtersOpen} value={draftFilters} onChange={setDraftFilters} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onReset={resetFilters} />
   </View>
+}
+
+function JobFiltersSheet({ visible, value, onChange, onClose, onApply, onReset }: { visible: boolean; value: JobFilterSelection; onChange: React.Dispatch<React.SetStateAction<JobFilterSelection>>; onClose: () => void; onApply: () => void; onReset: () => void }) {
+  const insets = useSafeAreaInsets()
+  const update = <K extends keyof JobFilterSelection>(key: K, next: JobFilterSelection[K]) => onChange((current) => ({ ...current, [key]: next }))
+  const experienceOptions: JobFilterSelection['experienceLevel'][] = ['Any', 'Fresher', 'Experienced']
+  const jobTypes: JobFilterSelection['jobType'][] = ['Any', 'Full-time', 'Part-time', 'Contract', 'Internship']
+  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <View style={s.modalShade}>
+      <View style={[s.sheet, { maxHeight: '90%', paddingBottom: Math.max(14, insets.bottom + 10) }]}>
+        <View style={s.sheetHandle}/>
+        <View style={s.sheetHeader}><View style={{ flex: 1 }}><Text style={s.sheetTitle}>Job filters</Text><Text style={s.screenSub}>Choose the details you want to see</Text></View><Pressable onPress={onClose} accessibilityLabel="Close filters" style={s.iconButton}><Ionicons name="close" size={20} color={C.ink}/></Pressable></View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 15, paddingBottom: 12 }}>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Category</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={value.category === item.label} onPress={() => update('category', item.label)}/>)}</View></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Location</Text><TextInput value={value.location} onChangeText={(text) => update('location', text)} placeholder="Any city" placeholderTextColor="#94a3b8" style={s.input}/></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>HQ / Headquarter</Text><TextInput value={value.hq} onChangeText={(text) => update('hq', text)} placeholder="Any HQ" placeholderTextColor="#94a3b8" style={s.input}/></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Experience level</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{experienceOptions.map((item) => <FilterChip key={item} label={item} active={value.experienceLevel === item} onPress={() => update('experienceLevel', item)}/>)}</View></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Job type</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{jobTypes.map((item) => <FilterChip key={item} label={item} active={value.jobType === item} onPress={() => update('jobType', item)}/>)}</View></View>
+        </ScrollView>
+        <View style={{ flexDirection: 'row', gap: 9, paddingTop: 10 }}>
+          <Pressable onPress={onReset} style={{ flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.white }}><Text style={{ color: C.ink, fontSize: 13, fontWeight: '800' }}>Reset</Text></Pressable>
+          <Pressable onPress={onApply} style={{ flex: 1.4, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#1D4ED8' }}><Text style={{ color: C.white, fontSize: 13, fontWeight: '900' }}>Apply Filter</Text></Pressable>
+        </View>
+      </View>
+    </View>
+  </Modal>
 }
 
 function formatPostedDate(timestamp?: number): string {
@@ -494,6 +762,7 @@ function JobCard({ job, onPress }: { job: Vacancy; onPress: () => void }) {
 }
 
 function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, onUnlockSingle, singleUnlockBusy }: { job: Vacancy | null; onClose: () => void; onApply: (job: Vacancy, to: string, channel: 'email'|'whatsapp', name: string) => void; onWatchAd: (job: Vacancy) => void; adBusy: boolean; onViewPlans: () => void; onUnlockSingle: (job: Vacancy) => void; singleUnlockBusy: boolean }) {
+  const insets = useSafeAreaInsets()
   const unlocked = Boolean(job && isContactUnlocked(job))
   const phoneOptions = job ? [
     ...(job.contact ? [{ name: job.manager || 'Hiring contact', phone: job.contact }] : []),
@@ -505,7 +774,7 @@ function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, onUnl
     ...(job.hiringContacts ?? []).filter((contact) => contact.email).map((contact) => ({ name: contact.name, email: contact.email as string })),
   ] : []
   return <Modal visible={Boolean(job)} animationType="slide" transparent onRequestClose={onClose}>
-    <View style={s.modalShade}><View style={s.sheet}>
+    <View style={s.modalShade}><View style={[s.sheet,{paddingBottom:Math.max(18,insets.bottom+10)}]}>
       <View style={s.sheetHandle} /><View style={s.sheetHeader}><Text style={s.sheetTitle} numberOfLines={2}>{job?.title}</Text>{job ? <Pressable onPress={()=>void Share.share({title:job.title,message:`${job.title} at ${job.company || 'a confidential company'} · ${job.location} · View via MedRep Connect Pro`})} style={s.iconButton}><Ionicons name="share-social-outline" size={18} color={C.brand}/></Pressable>:null}<Pressable onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
       {job ? <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24, gap: 14 }}>
         <View style={s.sheetHero}><View style={s.companyMarkLarge}>{job.company ? <Text style={s.companyMarkLargeText}>{job.company.slice(0, 2).toUpperCase()}</Text> : <Ionicons name="lock-closed" size={20} color={C.brand} />}</View><View style={{ flex: 1 }}><Text style={s.sheetCompany}>{job.company || 'Company confidential'}</Text><Text style={s.muted}>{job.location} · {job.rolePosition || job.category}</Text></View></View>
@@ -523,55 +792,153 @@ function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, onUnl
   </Modal>
 }
 
-function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<React.SetStateAction<Profile>>; saveProfile: () => void; profileBusy: boolean; onSignOut: () => void; email: string; onApplications: () => void; onRequests: () => void; resumes: ResumeRecord[]; resumeBusy: boolean; photoUrl: string | null; photoBusy: boolean; onPickPhoto: () => void; onUploadResume: () => void; onOpenResume: (resume: ResumeRecord) => void; onRemoveResume: (resume: ResumeRecord) => void; onOpenStaff: (kind:'admin'|'vacancy') => void }) {
-  const field = (key: ProfileField, label: string, placeholder: string, optional = false) => <Field key={key} label={`${label}${optional ? ' (optional)' : ''}`} value={props.profile[key] ?? ''} onChangeText={(value) => props.setProfile((current) => ({ ...current, [key]: value }))} placeholder={placeholder} />
-  return <ScrollView contentContainerStyle={{ gap: 16, paddingBottom: 28 }}><View><Text style={s.screenTitle}>Your profile</Text><Text style={s.screenSub}>Your profile stays with your account on every device.</Text></View><View style={s.profileCard}><Pressable onPress={props.onPickPhoto} style={s.profileAvatar}>{props.photoUrl?<Image source={{uri:props.photoUrl}} style={{width:54,height:54,borderRadius:18}}/>:<Ionicons name="person" size={25} color={C.brand}/>}</Pressable><Text style={s.profileName}>{props.profile.full_name || 'Complete your profile'}</Text><Text style={s.muted}>{props.email}</Text><Pressable onPress={props.onPickPhoto}><Text style={s.linkText}>{props.photoBusy?'Uploading photo…':'Change profile photo'}</Text></Pressable></View><View style={s.descriptionCard}><Text style={s.cardTitle}>Private resume</Text><Text style={s.muted}>PDF, DOC or DOCX · maximum 2 MB · retained for up to 30 days</Text><PrimaryButton title={props.resumeBusy?'Working…':'Upload resume'} onPress={props.onUploadResume} disabled={props.resumeBusy}/>{props.resumes.map((resume)=><View key={resume.id} style={s.contactLine}><Text style={s.contactName}>{resume.file_name}</Text><Text style={s.contactDetail}>Expires {new Date(resume.expires_at).toLocaleDateString('en-IN')}</Text><View style={{flexDirection:'row',gap:8}}><Pressable onPress={()=>props.onOpenResume(resume)}><Text style={s.linkText}>Open / download</Text></Pressable><Pressable onPress={()=>props.onRemoveResume(resume)}><Text style={{color:C.red,fontWeight:'700'}}>Delete</Text></Pressable></View></View>)}</View><View style={{gap:12}}>{field('full_name','Full name','Your name')}{field('phone','Mobile number','10-digit Indian mobile')}{field('city','City','e.g. Bengaluru')}{field('state','State','e.g. Karnataka',true)}{field('address','Address','Full address',true)}{field('dob','Date of birth','DD/MM/YYYY',true)}{field('gender','Gender','Optional',true)}{field('languages','Languages','Comma-separated languages',true)}{field('skills','Skills','Comma-separated skills',true)}{field('preferredRoles','Preferred roles','Comma-separated role titles',true)}{field('ctc','Expected CTC','Salary expectation',true)}{field('noticePeriod','Notice period','e.g. 30 days',true)}{field('education','Education','Degree · institution · pass-out year (one entry per line)')}{field('experience','Experience','Current/previous role and duration',true)}{field('bio','Profile summary','At least 20 characters')}</View><PrimaryButton title={props.profileBusy?'Saving…':'Save profile'} onPress={props.saveProfile} disabled={props.profileBusy}/><Pressable onPress={props.onApplications} style={s.signOut}><Ionicons name="document-text-outline" size={18} color={C.brand}/><Text style={[s.signOutText,{color:C.brand}]}>My applications</Text></Pressable><Pressable onPress={props.onRequests} style={s.signOut}><Ionicons name="help-circle-outline" size={18} color={C.brand}/><Text style={[s.signOutText,{color:C.brand}]}>My support requests</Text></Pressable><Pressable onPress={()=>props.onOpenStaff('admin')} style={s.signOut}><Ionicons name="shield-checkmark-outline" size={18} color={C.brand}/><Text style={[s.signOutText,{color:C.brand}]}>Admin login</Text></Pressable><Pressable onPress={()=>props.onOpenStaff('vacancy')} style={s.signOut}><Ionicons name="briefcase-outline" size={18} color={C.brand}/><Text style={[s.signOutText,{color:C.brand}]}>Vacancy team login</Text></Pressable><Pressable onPress={props.onSignOut} style={s.signOut}><Ionicons name="log-out-outline" size={18} color={C.red}/><Text style={s.signOutText}>Sign out</Text></Pressable></ScrollView>
+function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<React.SetStateAction<Profile>>; saveProfile: () => void; profileBusy: boolean; onSignOut: () => void; email: string; resumes: ResumeRecord[]; resumeBusy: boolean; photoUrl: string | null; photoBusy: boolean; onPickPhoto: () => void; onUploadResume: () => void; onOpenResume: (resume: ResumeRecord) => void; onRemoveResume: (resume: ResumeRecord) => void }) {
+  const [editingEducationId, setEditingEducationId] = useState<string | null>(null)
+  const [editingPreviousId, setEditingPreviousId] = useState<string | null>(null)
+  const [deleteRequestReason, setDeleteRequestReason] = useState('')
+  const [deleteRequestStatus, setDeleteRequestStatus] = useState('')
+  const [deleteRequestBusy, setDeleteRequestBusy] = useState(false)
+  const education = props.profile.educationEntries ?? []
+  const currentCompany = props.profile.currentCompany ?? emptyCompany()
+  const previousCompanies = props.profile.previousCompanies ?? []
+  const workStatus = props.profile.workStatus ?? 'fresher'
+  const field = (key: ProfileField, label: string, placeholder: string, keyboardType?: 'default' | 'email-address' | 'phone-pad') => <Field key={key} label={label} value={String(props.profile[key] ?? '')} onChangeText={(value) => props.setProfile((current) => ({ ...current, [key]: value }))} placeholder={placeholder} keyboardType={keyboardType}/>
+  const updateEducation = (id: string, patch: Partial<EducationEntry>) => props.setProfile((current) => ({ ...current, educationEntries: (current.educationEntries ?? []).map((entry) => entry.id === id ? { ...entry, ...patch } : entry) }))
+  const updateCurrent = (patch: Partial<CompanyEntry>) => props.setProfile((current) => ({ ...current, currentCompany: { ...(current.currentCompany ?? emptyCompany()), ...patch }, currentRole: patch.role ?? current.currentCompany?.role ?? current.currentRole, currentHq: patch.hq ?? current.currentCompany?.hq ?? current.currentHq }))
+  const updatePrevious = (id: string, patch: Partial<CompanyEntry>) => props.setProfile((current) => ({ ...current, previousCompanies: (current.previousCompanies ?? []).map((entry) => entry.id === id ? { ...entry, ...patch } : entry) }))
+  const setWorkStatus = (status: 'fresher' | 'experienced') => props.setProfile((current) => ({ ...current, workStatus: status, currentRole: status === 'fresher' ? 'Fresher' : current.currentCompany?.role ?? '', experience: experienceSummary(status, current.currentCompany ?? emptyCompany(), current.previousCompanies ?? []) }))
+  const addEducation = () => { const entry = emptyEducation(); props.setProfile((current) => ({ ...current, educationEntries: [...(current.educationEntries ?? []), entry] })); setEditingEducationId(entry.id) }
+  const deleteEducation = (id: string) => Alert.alert('Delete education', 'Remove this education entry from your profile?', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { props.setProfile((current) => ({ ...current, educationEntries: (current.educationEntries ?? []).filter((entry) => entry.id !== id) })); if (editingEducationId === id) setEditingEducationId(null) } }])
+  const addPrevious = () => { const entry = emptyCompany(); props.setProfile((current) => ({ ...current, previousCompanies: [...(current.previousCompanies ?? []), entry] })); setEditingPreviousId(entry.id) }
+  const deletePrevious = (id: string) => Alert.alert('Delete company', 'Remove this previous company entry?', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { props.setProfile((current) => ({ ...current, previousCompanies: (current.previousCompanies ?? []).filter((entry) => entry.id !== id) })); if (editingPreviousId === id) setEditingPreviousId(null) } }])
+  const totalExperience = experienceSummary(workStatus, currentCompany, previousCompanies)
+  useEffect(() => {
+    let active = true
+    void supabase.from('account_delete_requests').select('status').order('requested_at', { ascending: false }).limit(1).maybeSingle()
+      .then(({ data, error }) => { if (active && !error && data) setDeleteRequestStatus(data.status) })
+    return () => { active = false }
+  }, [])
+  function submitDeletionRequest() {
+    const reason = deleteRequestReason.trim()
+    if (reason.length < 5 || reason.length > 1000) { Alert.alert('Add a reason', 'Please enter a reason between 5 and 1000 characters.'); return }
+    Alert.alert('Request account deletion', 'An administrator must review this request. Your account will not be deleted until it is approved.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Submit request', onPress: () => {
+        setDeleteRequestBusy(true)
+        void (async () => {
+          try {
+            const { error } = await supabase.rpc('request_account_deletion', { p_reason: reason })
+            if (error) Alert.alert('Request not submitted', error.message)
+            else { setDeleteRequestStatus('pending'); setDeleteRequestReason(''); Alert.alert('Request submitted', 'Your account deletion request is now pending admin review.') }
+          } catch { Alert.alert('Request not submitted', 'Please check your connection and try again.') }
+          finally { setDeleteRequestBusy(false) }
+        })()
+      } },
+    ])
+  }
+  const educationLevels = ['10th', '12th', 'Diploma', 'Graduation', 'Post-Graduation', 'Other']
+  const companyFields = (entry: CompanyEntry, update: (patch: Partial<CompanyEntry>) => void, previous = false) => <View style={{ gap: 10 }}>
+    <Field label="Company Name" value={entry.companyName} onChangeText={(companyName) => update({ companyName })} placeholder="Enter company name"/>
+    <Field label="Role / Designation" value={entry.role} onChangeText={(role) => update({ role })} placeholder="Enter role or designation"/>
+    <Field label="HQ / Location" value={entry.hq} onChangeText={(hq) => update({ hq })} placeholder="Enter HQ or location"/>
+    <Field label="Start Date" value={entry.startDate} onChangeText={(startDate) => update({ startDate })} placeholder="MM/YYYY"/>
+    {previous ? <Field label="End Date" value={entry.endDate} onChangeText={(endDate) => update({ endDate })} placeholder="MM/YYYY"/> : <View style={{ alignSelf: 'flex-start', backgroundColor: C.greenPale, borderRadius: 15, paddingHorizontal: 10, paddingVertical: 6 }}><Text style={{ color: C.green, fontSize: 11, fontWeight: '900' }}>End Date · Present</Text></View>}
+  </View>
+  return <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 28 }} keyboardShouldPersistTaps="handled">
+    <View><Text style={s.screenTitle}>Your profile</Text><Text style={s.screenSub}>Your profile stays with your account on every device.</Text></View>
+    <View style={s.compactProfileCard}>
+      <Pressable onPress={props.onPickPhoto} style={s.profileAvatar}>{props.photoUrl ? <Image source={{uri:props.photoUrl}} style={{width:46,height:46,borderRadius:15}}/> : <Ionicons name="person" size={23} color={C.brand}/>}</Pressable>
+      <View style={{flex:1,minWidth:0}}><Text style={s.profileName} numberOfLines={1}>{props.profile.full_name || 'Complete your profile'}</Text><Text style={s.muted} numberOfLines={1}>{props.email}</Text></View>
+      <Pressable onPress={props.onPickPhoto} disabled={props.photoBusy} style={s.compactAction}><Ionicons name={props.photoBusy ? 'cloud-upload-outline' : 'camera-outline'} size={17} color={C.brand}/><Text style={s.compactActionText}>{props.photoBusy ? 'Uploading' : 'Change'}</Text></Pressable>
+    </View>
+    <View style={s.compactProfileCard}>
+      <View style={s.resumeIcon}><Ionicons name="document-text-outline" size={21} color={C.brand}/></View>
+      <View style={{flex:1,minWidth:0}}><Text style={s.cardTitle}>Private resume</Text><Text style={s.muted} numberOfLines={2}>PDF, DOC or DOCX · max 2 MB · expires after 30 days</Text></View>
+      <Pressable onPress={props.onUploadResume} disabled={props.resumeBusy} style={s.compactAction}><Ionicons name="cloud-upload-outline" size={16} color={C.brand}/><Text style={s.compactActionText}>{props.resumeBusy ? 'Working…' : 'Upload'}</Text></Pressable>
+    </View>
+    {props.resumes.map((resume) => <View key={resume.id} style={s.resumeRow}><View style={{flex:1,minWidth:0}}><Text style={s.contactName} numberOfLines={1}>{resume.file_name}</Text><Text style={s.caption}>Expires {new Date(resume.expires_at).toLocaleDateString('en-IN')}</Text></View><Pressable onPress={()=>props.onOpenResume(resume)} accessibilityLabel="Open resume" style={s.iconButtonSmall}><Ionicons name="open-outline" size={17} color={C.brand}/></Pressable><Pressable onPress={()=>props.onRemoveResume(resume)} accessibilityLabel="Delete resume" style={s.iconButtonSmall}><Ionicons name="trash-outline" size={17} color={C.red}/></Pressable></View>)}
+    <View style={s.profileSection}>
+      <Text style={s.cardTitle}>Personal details</Text>
+      {field('full_name','Full name','Your name')}{field('phone','Mobile number','10-digit Indian mobile','phone-pad')}{field('city','City','e.g. Bengaluru')}{field('state','State','e.g. Karnataka')}{field('address','Address','Full address')}{field('dob','Date of birth','DD/MM/YYYY')}{field('gender','Gender','Select gender')}{field('preferredHq','Preferred HQ','Preferred headquarter or city')}{field('languages','Languages','Comma-separated languages')}{field('skills','Skills','Comma-separated skills')}{field('preferredRoles','Preferred roles','Comma-separated role titles')}{field('ctc','Expected CTC','Salary expectation')}{field('noticePeriod','Notice period','e.g. 30 days')}{field('bio','Profile summary','At least 20 characters')}
+    </View>
+    <View style={s.profileSection}>
+      <View style={s.sectionHeadingRow}><View style={{flex:1}}><Text style={s.cardTitle}>Education</Text><Text style={s.muted}>Add your school, diploma, and degree details.</Text></View><Pressable onPress={addEducation} style={s.addButton}><Ionicons name="add" size={17} color={C.brand}/><Text style={s.addButtonText}>Add Education</Text></Pressable></View>
+      {!education.length ? <Text style={s.muted}>No education added yet.</Text> : education.map((entry) => <View key={entry.id} style={s.entryCard}>
+        {editingEducationId === entry.id ? <View style={{gap:10}}>
+          <Text style={s.fieldLabel}>Education Level</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>{educationLevels.map((level) => <FilterChip key={level} label={level} active={entry.level === level} onPress={() => updateEducation(entry.id,{level})}/>)}</View>
+          {entry.level === 'Other' || !educationLevels.includes(entry.level) ? <Field label="Education Level" value={entry.level} onChangeText={(level) => updateEducation(entry.id,{level})} placeholder="Enter education level"/> : null}
+          <Field label="Course / Class / Stream" value={entry.course} onChangeText={(course) => updateEducation(entry.id,{course})} placeholder="e.g. Science, B.Com, B.Pharm"/>
+          <Field label="University / College / School Name" value={entry.institution} onChangeText={(institution) => updateEducation(entry.id,{institution})} placeholder="Enter institution name"/>
+          <Field label="Passout Year" value={entry.year} onChangeText={(year) => updateEducation(entry.id,{year})} placeholder="e.g. 2024" keyboardType="phone-pad"/>
+          <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8}}><Pressable onPress={() => setEditingEducationId(null)} style={s.smallAction}><Text style={s.smallActionText}>Done</Text></Pressable><Pressable onPress={() => deleteEducation(entry.id)} style={s.smallDanger}><Text style={s.smallDangerText}>Delete</Text></Pressable></View>
+        </View> : <View style={{flexDirection:'row',alignItems:'center',gap:8}}><View style={{flex:1,minWidth:0}}><Text style={s.contactName}>{entry.level || 'Education entry'}{entry.course ? ` · ${entry.course}` : ''}</Text><Text style={s.muted} numberOfLines={2}>{[entry.institution, entry.year].filter(Boolean).join(' · ') || 'Complete this education entry'}</Text></View><Pressable onPress={() => setEditingEducationId(entry.id)} style={s.smallAction}><Text style={s.smallActionText}>Edit</Text></Pressable><Pressable onPress={() => deleteEducation(entry.id)} style={s.smallDanger}><Text style={s.smallDangerText}>Delete</Text></Pressable></View>}
+      </View>)}
+    </View>
+    <View style={s.profileSection}>
+      <Text style={s.cardTitle}>Work experience</Text><Text style={s.muted}>Choose your current work status.</Text>
+      <View style={s.segmentedControl}>{(['fresher','experienced'] as const).map((status) => <Pressable key={status} onPress={() => setWorkStatus(status)} style={[s.segmentOption, workStatus === status && s.segmentOptionActive]}><Text style={[s.segmentText, workStatus === status && s.segmentTextActive]}>{status === 'fresher' ? 'Fresher' : 'Experienced'}</Text></Pressable>)}</View>
+      {workStatus === 'fresher' ? <View style={s.infoCallout}><Ionicons name="sparkles-outline" size={18} color={C.brand}/><Text style={[s.bodyText,{flex:1}]}>No company details are needed. Your profile will show Fresher status.</Text></View> : <>
+        <View style={s.entryCard}><View style={s.sectionHeadingRow}><Text style={s.cardTitle}>Currently Working Company</Text><Text style={s.presentBadge}>Present</Text></View>{companyFields(currentCompany,(patch) => updateCurrent(patch))}<Text style={s.muted}>Current company duration · {formatDuration(resolvedCompanyMonths(currentCompany,true))}</Text></View>
+        <View style={s.sectionHeadingRow}><View style={{flex:1}}><Text style={s.cardTitle}>Previous Company Details</Text><Text style={s.muted}>Total experience · {totalExperience}</Text></View><Pressable onPress={addPrevious} style={s.addButton}><Ionicons name="add" size={17} color={C.brand}/><Text style={s.addButtonText}>Add Previous Company</Text></Pressable></View>
+        {!previousCompanies.length ? <Text style={s.muted}>No previous companies added.</Text> : previousCompanies.map((entry) => <View key={entry.id} style={s.entryCard}>
+          {editingPreviousId === entry.id ? <View style={{gap:10}}>{companyFields(entry,(patch) => updatePrevious(entry.id,patch),true)}<Text style={s.muted}>Company duration · {formatDuration(resolvedCompanyMonths(entry))}</Text><View style={{flexDirection:'row',justifyContent:'flex-end',gap:8}}><Pressable onPress={() => setEditingPreviousId(null)} style={s.smallAction}><Text style={s.smallActionText}>Done</Text></Pressable><Pressable onPress={() => deletePrevious(entry.id)} style={s.smallDanger}><Text style={s.smallDangerText}>Delete</Text></Pressable></View></View> : <View style={{flexDirection:'row',alignItems:'center',gap:8}}><View style={{flex:1,minWidth:0}}><Text style={s.contactName} numberOfLines={1}>{entry.companyName || 'Previous company'}{entry.role ? ` · ${entry.role}` : ''}</Text><Text style={s.muted} numberOfLines={2}>{[entry.hq,entry.startDate && `${entry.startDate} – ${entry.endDate || 'End date'}`].filter(Boolean).join(' · ')}</Text><Text style={s.caption}>{formatDuration(resolvedCompanyMonths(entry))}</Text></View><Pressable onPress={() => setEditingPreviousId(entry.id)} style={s.smallAction}><Text style={s.smallActionText}>Edit</Text></Pressable><Pressable onPress={() => deletePrevious(entry.id)} style={s.smallDanger}><Text style={s.smallDangerText}>Delete</Text></Pressable></View>}
+        </View>)}
+        <View style={s.totalExperienceCard}><Ionicons name="time-outline" size={18} color={C.brand}/><Text style={s.bodyText}>Total calculated experience · {totalExperience}</Text></View>
+      </>}
+    </View>
+    <PrimaryButton title={props.profileBusy?'Saving…':'Save profile'} onPress={props.saveProfile} disabled={props.profileBusy}/>
+    <View style={s.profileSection}>
+      <Text style={s.cardTitle}>Account deletion</Text>
+      <Text style={s.muted}>{deleteRequestStatus === 'pending' ? 'Your account deletion request is pending administrator review.' : deleteRequestStatus === 'rejected' ? 'Your latest account deletion request was rejected. You may submit a new request.' : 'Request permanent removal of your account. An administrator will review it before any deletion occurs.'}</Text>
+      {deleteRequestStatus !== 'pending' ? <><Field label="Reason for deletion" value={deleteRequestReason} onChangeText={setDeleteRequestReason} placeholder="Tell us why you want to delete your account"/><PrimaryButton title={deleteRequestBusy ? 'Submitting…' : 'Request account deletion'} onPress={submitDeletionRequest} disabled={deleteRequestBusy}/></> : null}
+    </View>
+    <Pressable onPress={props.onSignOut} style={s.signOut}><Ionicons name="log-out-outline" size={18} color={C.red}/><Text style={s.signOutText}>Sign out</Text></Pressable>
+  </ScrollView>
 }
 
-function PlansScreen({ plans, userId, subscribedUntil, onActivated }: { plans: Plan[]; userId: string; subscribedUntil: string | null; onActivated: () => void }) {
-  return <ScrollView contentContainerStyle={{gap:14,paddingBottom:24}}><View><Text style={s.screenTitle}>Passes & pricing</Text><Text style={s.screenSub}>Unlock contact details with verified access.</Text></View>{subscribedUntil?<View style={s.planNote}><Ionicons name="checkmark-circle" size={20} color={C.green}/><Text style={s.bodyText}>Your pass is active until {new Date(subscribedUntil).toLocaleString('en-IN')}.</Text></View>:null}<View style={s.planNote}><Ionicons name="shield-checkmark-outline" size={20} color={C.green}/><Text style={s.bodyText}>Plan status and contact visibility are verified by the server. An ad unlock only reveals a company name; it never opens hiring contacts.</Text></View>{plans.map((plan)=><View key={plan.id} style={s.planCard}><View style={{flex:1}}><Text style={s.planTitle}>{plan.title}</Text><Text style={s.planDesc}>{plan.tagline || `${plan.days} days of full contact access`}</Text></View><Text style={s.planPrice}>₹{Math.round(plan.amount_paise/100)}</Text><Text style={s.planDuration}>{plan.days} days</Text><PlanCheckout plan={plan} userId={userId} onActivated={onActivated}/></View>)}{plans.length===0?<Text style={s.muted}>Plan pricing is temporarily unavailable.</Text>:null}</ScrollView>
+function PlansScreen({ plans, loading, error, entitlementError, userId, subscribedUntil, onActivated }: { plans: Plan[]; loading: boolean; error: string; entitlementError: string; userId: string; subscribedUntil: string | null; onActivated: () => void }) {
+  return <ScrollView contentContainerStyle={{gap:12,paddingBottom:28}}><View><Text style={s.screenTitle}>Passes & pricing</Text><Text style={s.screenSub}>Unlock contact details with verified access.</Text></View>{loading ? <ActivityIndicator color={C.brand}/> : null}{error ? <Text style={s.errorText}>{error}</Text> : null}{entitlementError ? <Text style={s.errorText}>Pass status could not be synced: {entitlementError}</Text> : null}{subscribedUntil?<View style={s.planNote}><Ionicons name="checkmark-circle" size={20} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>Your pass is active until {new Date(subscribedUntil).toLocaleString('en-IN')}.</Text></View>:null}<View style={s.planNote}><Ionicons name="shield-checkmark-outline" size={20} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>Pass status and contact visibility are verified by the server. Ad unlocks only reveal a company name.</Text></View>{plans.map((plan)=><View key={plan.id} style={s.planCardMobile}><View style={s.planHeadingRow}><View style={{flex:1,minWidth:0}}><Text style={s.planTitle}>{plan.title}</Text><Text style={s.planDesc}>{plan.tagline || `${plan.days} days of full contact access`}</Text></View><Text style={s.planPrice}>₹{Math.round(plan.amount_paise/100)}</Text></View><Text style={s.planDuration}>{plan.days} days · full hiring-contact access while active</Text><PlanCheckout plan={plan} userId={userId} onActivated={onActivated}/></View>)}{!loading&&plans.length===0?<View style={s.empty}><Text style={s.emptyTitle}>{error ? 'Plans unavailable' : 'No plans are available'}</Text><Text style={s.muted}>{error || 'Check back soon for available passes.'}</Text></View>:null}</ScrollView>
 }
 
 function ApplicationsPanel({ rows, loading, onRefresh }: { rows: NativeApplication[]; loading: boolean; onRefresh: () => void }) {
   return <ScrollView contentContainerStyle={{gap:12,paddingBottom:24}}><View style={s.titleRow}><View><Text style={s.screenTitle}>My applications</Text><Text style={s.screenSub}>Application history linked to your account</Text></View><Pressable onPress={onRefresh} style={s.iconButton}><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View>{loading?<ActivityIndicator color={C.brand}/>:null}{!loading&&rows.length===0?<View style={s.empty}><Ionicons name="document-text-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>No applications yet</Text><Text style={s.muted}>Open a vacancy and choose a hiring contact to apply.</Text></View>:rows.map((row)=><View key={row.id} style={s.jobCard}><Text style={s.jobTitle}>{row.jobTitle}</Text><Text style={s.bodyText}>{row.company||'Company confidential'} · {row.channel||'Application'}</Text><Text style={s.muted}>To {row.manager||row.to||'Hiring contact'}{row.to?` · ${row.to}`:''}</Text><Text style={s.caption}>{row.sentAt?new Date(row.sentAt).toLocaleString('en-IN'):'Sent'}</Text></View>)}</ScrollView>
 }
 
-function RequestsPanel({ rows, loading, onRefresh, onCreate }: { rows: NativeRequest[]; loading: boolean; onRefresh: () => void; onCreate: () => void }) {
-  return <ScrollView contentContainerStyle={{gap:12,paddingBottom:24}}><View style={s.titleRow}><View><Text style={s.screenTitle}>My requests</Text><Text style={s.screenSub}>Support replies and refund requests</Text></View><Pressable onPress={onRefresh} style={s.iconButton}><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View><PrimaryButton title="Contact support" onPress={onCreate}/>{loading?<ActivityIndicator color={C.brand}/>:null}{!loading&&rows.length===0?<View style={s.empty}><Text style={s.emptyTitle}>No requests</Text><Text style={s.muted}>Support requests you create will appear here.</Text></View>:rows.map((row)=><View key={row.id} style={s.jobCard}><Text style={s.jobTitle}>{row.subject}</Text><Text style={s.bodyText}>{row.kind} · {row.status}</Text>{row.admin_reply?<Text style={s.muted}>Reply: {row.admin_reply}</Text>:null}<Text style={s.caption}>{new Date(row.created_at).toLocaleString('en-IN')}</Text></View>)}</ScrollView>
+function SupportScreen({ rows, loading, onRefresh, onCreate }: { rows: NativeRequest[]; loading: boolean; onRefresh: () => void; onCreate: (subject: string, category: string, message: string) => Promise<boolean> }) {
+  const [subject, setSubject] = useState('')
+  const [category, setCategory] = useState('Account')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function submit() {
+    if (subject.trim().length < 3 || description.trim().length < 10) { Alert.alert('Complete the ticket', 'Add a subject (at least 3 characters) and description (at least 10 characters).'); return }
+    setBusy(true)
+    try { if (await onCreate(subject, category, description)) { setSubject(''); setCategory('Account'); setDescription('') } }
+    finally { setBusy(false) }
+  }
+  const categories = ['Account', 'Application', 'Payment', 'Technical', 'Other']
+  return <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 28 }} keyboardShouldPersistTaps="handled">
+    <View style={s.titleRow}><View><Text style={s.screenTitle}>Support</Text><Text style={s.screenSub}>Raise a ticket and follow admin replies.</Text></View><Pressable onPress={onRefresh} style={s.iconButton} accessibilityLabel="Refresh support tickets"><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View>
+    <View style={s.descriptionCard}><Text style={s.cardTitle}>Raise a ticket</Text><Field label="Subject" value={subject} onChangeText={setSubject} placeholder="What do you need help with?"/><Text style={s.fieldLabel}>Category</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 7 }}>{categories.map((item) => <FilterChip key={item} label={item} active={category === item} onPress={() => setCategory(item)}/>)}</ScrollView><Text style={s.fieldLabel}>Description</Text><TextInput value={description} onChangeText={setDescription} placeholder="Describe the issue (10–4000 characters)" placeholderTextColor="#94a3b8" multiline maxLength={4000} textAlignVertical="top" style={[s.input, { minHeight: 112 }]}/><PrimaryButton title={busy ? 'Submitting…' : 'Submit support ticket'} onPress={() => void submit()} disabled={busy}/></View>
+    <View style={s.titleRow}><View><Text style={s.cardTitle}>Ticket tracking</Text><Text style={s.screenSub}>{rows.length} ticket{rows.length === 1 ? '' : 's'}</Text></View></View>
+    {loading ? <ActivityIndicator color={C.brand}/> : rows.length === 0 ? <View style={s.empty}><Ionicons name="chatbubbles-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>No tickets yet</Text><Text style={s.muted}>Submitted tickets and admin updates will appear here.</Text></View> : rows.map((row) => {
+      const status = row.status.toLowerCase()
+      const statusLabel = status === 'in_progress' ? 'In Progress' : status === 'resolved' ? 'Resolved' : 'Open'
+      const statusColor = status === 'resolved' ? C.green : status === 'in_progress' ? '#a76800' : C.brand
+      const ticketCategory = typeof row.details?.category === 'string' ? row.details.category : row.kind
+      return <View key={row.id} style={s.jobCard}><View style={{flexDirection:'row',alignItems:'flex-start',justifyContent:'space-between',gap:8}}><View style={{flex:1,gap:4}}><Text style={s.jobTitle}>{row.subject}</Text><Text style={s.caption}>TICKET ID · {row.id}</Text></View><View style={{backgroundColor:status === 'resolved' ? C.greenPale : status === 'in_progress' ? '#fff5d9' : C.pale,borderRadius:14,paddingHorizontal:9,paddingVertical:5}}><Text style={{color:statusColor,fontSize:10,fontWeight:'900'}}>{statusLabel}</Text></View></View><Text style={s.bodyText}>{ticketCategory} · {new Date(row.created_at).toLocaleString('en-IN')}</Text>{row.message ? <Text style={s.bodyText}>{row.message}</Text> : null}{row.admin_reply ? <View style={s.planNote}><Ionicons name="chatbubble-ellipses-outline" size={18} color={C.brand}/><Text style={[s.bodyText,{flex:1}]}>Admin update: {row.admin_reply}</Text></View> : <Text style={s.muted}>Waiting for an administrator update.</Text>}</View>
+    })}
+  </ScrollView>
 }
-
 function NotificationsScreen({ rows, loading, onRefresh }: { rows: Array<{id:string;title:string;body:string;type:string;createdAt:number;from:string}>; loading: boolean; onRefresh: () => void }) {
   return <ScrollView contentContainerStyle={{gap:12,paddingBottom:24}}><View style={s.titleRow}><View><Text style={s.screenTitle}>Notifications</Text><Text style={s.screenSub}>Updates for your account</Text></View><Pressable onPress={onRefresh} style={s.iconButton}><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View>{loading?<ActivityIndicator color={C.brand}/>:null}{!loading&&rows.length===0?<View style={s.empty}><Ionicons name="notifications-off-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>You’re all caught up</Text><Text style={s.muted}>New job and account updates will appear here.</Text></View>:rows.map((row)=><View key={row.id} style={s.jobCard}><Text style={s.jobTitle}>{row.title}</Text><Text style={s.bodyText}>{row.body}</Text><Text style={s.caption}>{row.from}{row.createdAt?` · ${new Date(row.createdAt).toLocaleString('en-IN')}`:''}</Text></View>)}</ScrollView>
-}
-
-function HelpScreen({ onCreateSupport }: { onCreateSupport: (message?: string) => void | Promise<void> }) {
-  const [question, setQuestion] = useState('')
-  const [lastQuestion, setLastQuestion] = useState('')
-  const [answer, setAnswer] = useState('')
-  function reply() {
-    const raw=question.trim(); const q=raw.toLowerCase(); if(!q)return
-    setLastQuestion(raw)
-    if(/refund|money back|charged twice|debited/.test(q)) setAnswer('Refund review: refunds are considered when a payment was deducted but a pass did not activate, the same pass was charged twice, or a failed payment still debited your account. Active passes are otherwise non-refundable. I cannot see bank activity, and the server/admin must verify every request. You may submit a support request with your permission below.')
-    else if(/plan|price|pass|payment/.test(q)) setAnswer(`Available passes are shown under Passes. Android pass purchases go through Google Play and are activated only after server verification. The ₹5 one-vacancy unlock is a separate 24-hour Razorpay checkout.`)
-    else if(/apply|application|contact/.test(q)) setAnswer('Open a vacancy, review its details and available hiring contacts, then complete your profile before applying. Your email/WhatsApp composer opens with profile details, and sent attempts are listed under Account → My applications.')
-    else if(/profile|resume|account/.test(q)) setAnswer('Open Account to update your candidate details, profile photo and private resume. Keep your mobile, city, state, languages, skills, preferred role, education and summary current before applying.')
-    else if(/job|search|city|priority/.test(q)) setAnswer('Use the search box and city chips on Home to narrow vacancies. Priority lists openings marked for priority visibility. Contacts remain protected until verified access is available.')
-    else if(/notification|alert|bell/.test(q)) setAnswer('Open the bell from the app header to see account-visible notices. New job and account notices are loaded from the server; this page does not fake push delivery.')
-    else setAnswer('I can guide you about vacancies, applying, your profile, passes, payments and account notices. For an account-specific issue, you can send a support request with your permission; the request is saved for the admin to review.')
-    setQuestion('')
-  }
-  function askSupport() {
-    const context = lastQuestion ? `User question: ${lastQuestion}\n\nApp guidance: ${answer || 'The user requested support.'}` : 'The user requested support from AI Help.'
-    Alert.alert('Send support request', 'The message and your account email/profile summary will be sent to the administrator. Send it?', [{text:'Cancel',style:'cancel'},{text:'Send request',onPress:()=>{void onCreateSupport(context)}}])
-  }
-  return <ScrollView contentContainerStyle={{gap:14,paddingBottom:24}}><View><Text style={s.screenTitle}>AI Help</Text><Text style={s.screenSub}>Guidance about MedRep Connect Pro and its features.</Text></View><View style={s.descriptionCard}><Text style={s.cardTitle}>Ask a question</Text><TextInput value={question} onChangeText={setQuestion} placeholder="e.g. How do I apply? How do refunds work?" style={s.input} multiline/><PrimaryButton title="Get guidance" onPress={reply}/>{answer?<Text style={s.bodyText}>{answer}</Text>:null}</View><View style={s.planNote}><Text style={s.bodyText}>A support ticket is created only after you confirm. Track the administrator’s reply under Account → My requests.</Text><PrimaryButton title="Ask support (with permission)" onPress={askSupport}/></View></ScrollView>
 }
 
 function InfoScreen({ title, subtitle, icon, items }: { title:string; subtitle:string; icon:keyof typeof Ionicons.glyphMap; items:string[] }) { return <ScrollView contentContainerStyle={{gap:16,paddingBottom:24}}><View style={s.infoHero}><Ionicons name={icon} size={28} color={C.brand}/><Text style={s.screenTitle}>{title}</Text><Text style={s.screenSub}>{subtitle}</Text></View>{items.map((item,index)=><View key={index} style={s.infoItem}><Ionicons name="checkmark-circle" size={19} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>{item}</Text></View>)}</ScrollView> }
 
 function SuggestionSheet({ open,data,setData,busy,onClose,onSubmit }:{open:boolean;data:typeof initialSuggestion;setData:React.Dispatch<React.SetStateAction<typeof initialSuggestion>>;busy:boolean;onClose:()=>void;onSubmit:()=>void}) {
+  const insets = useSafeAreaInsets()
   const update=(key:keyof typeof initialSuggestion,value:string)=>setData((current)=>({...current,[key]:value}))
-  return <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}><View style={s.modalShade}><View style={[s.sheet,{maxHeight:'94%'}]}><View style={s.sheetHandle}/><View style={s.sheetHeader}><Text style={s.sheetTitle}>Post new vacancy</Text><Pressable onPress={onClose}><Ionicons name="close" size={22} color={C.ink}/></Pressable></View><ScrollView contentContainerStyle={{gap:12,paddingBottom:20}}><Text style={s.bodyText}>Your suggestion remains private until an administrator reviews and approves it.</Text><Field label="Vacancy title *" value={data.title} onChangeText={(v)=>update('title',v)} placeholder="e.g. Medical Representative"/><Field label="Company *" value={data.company} onChangeText={(v)=>update('company',v)} placeholder="Company name"/><Field label="Role/Position *" value={data.role} onChangeText={(v)=>update('role',v)} placeholder="MR / ABM / other role"/><Field label="City *" value={data.city} onChangeText={(v)=>update('city',v)} placeholder="e.g. Bengaluru"/><Field label="HQ / Headquarter" value={data.hq} onChangeText={(v)=>update('hq',v)} placeholder="e.g. Bengaluru HQ"/><Field label="Division" value={data.division} onChangeText={(v)=>update('division',v)} placeholder="e.g. Cardiology"/><Field label="Hiring name *" value={data.hiringName} onChangeText={(v)=>update('hiringName',v)} placeholder="Contact person"/><Field label="Hiring mobile *" value={data.phone} onChangeText={(v)=>update('phone',v)} placeholder="10-digit Indian mobile" keyboardType="phone-pad"/><Field label="Hiring email (optional)" value={data.email} onChangeText={(v)=>update('email',v)} placeholder="name@company.com" keyboardType="email-address"/><PrimaryButton title={busy?'Submitting…':'Submit for admin approval'} onPress={onSubmit} disabled={busy}/></ScrollView></View></View></Modal>
+  return <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}><View style={s.modalShade}><View style={[s.sheet,{maxHeight:'94%',paddingBottom:Math.max(18,insets.bottom+10)}]}><View style={s.sheetHandle}/><View style={s.sheetHeader}><Text style={s.sheetTitle}>Post new vacancy</Text><Pressable onPress={onClose}><Ionicons name="close" size={22} color={C.ink}/></Pressable></View><ScrollView contentContainerStyle={{gap:12,paddingBottom:20}}><Text style={s.bodyText}>Your suggestion remains private until an administrator reviews and approves it.</Text><Field label="Vacancy title *" value={data.title} onChangeText={(v)=>update('title',v)} placeholder="e.g. Medical Representative"/><Field label="Company *" value={data.company} onChangeText={(v)=>update('company',v)} placeholder="Company name"/><Field label="Role/Position *" value={data.role} onChangeText={(v)=>update('role',v)} placeholder="MR / ABM / other role"/><Field label="City *" value={data.city} onChangeText={(v)=>update('city',v)} placeholder="e.g. Bengaluru"/><Field label="HQ / Headquarter" value={data.hq} onChangeText={(v)=>update('hq',v)} placeholder="e.g. Bengaluru HQ"/><Field label="Division" value={data.division} onChangeText={(v)=>update('division',v)} placeholder="e.g. Cardiology"/><Field label="Hiring name *" value={data.hiringName} onChangeText={(v)=>update('hiringName',v)} placeholder="Contact person"/><Field label="Hiring mobile *" value={data.phone} onChangeText={(v)=>update('phone',v)} placeholder="10-digit Indian mobile" keyboardType="phone-pad"/><Field label="Hiring email (optional)" value={data.email} onChangeText={(v)=>update('email',v)} placeholder="name@company.com" keyboardType="email-address"/><PrimaryButton title={busy?'Submitting…':'Submit for admin approval'} onPress={onSubmit} disabled={busy}/></ScrollView></View></View></Modal>
 }
 const initialSuggestion = { title: '', company: '', role: 'MR', city: '', hq: '', division: '', hiringName: '', phone: '', email: '' }
 
@@ -579,16 +946,16 @@ function Field(props: { label:string; value:string; onChangeText:(value:string)=
   return <View style={{gap:6}}><Text style={s.fieldLabel}>{props.label}</Text><TextInput value={props.value} onChangeText={props.onChangeText} placeholder={props.placeholder} placeholderTextColor="#94a3b8" keyboardType={props.keyboardType ?? 'default'} autoCapitalize={props.autoCapitalize ?? 'sentences'} secureTextEntry={props.secureTextEntry} style={s.input}/></View>
 }
 function PrimaryButton({ title,onPress,disabled=false }:{title:string;onPress:()=>void;disabled?:boolean}) { return <Pressable onPress={onPress} disabled={disabled} style={[s.primaryButton,disabled&&{opacity:.6}]}><Text style={s.primaryButtonText}>{title}</Text></Pressable> }
-function FilterChip({ label,active,onPress }:{label:string;active:boolean;onPress:()=>void}) { return <Pressable onPress={onPress} style={[s.filterChip,active&&s.filterChipActive]}><Text style={[s.filterText,active&&s.filterTextActive]}>{label}</Text></Pressable> }
+function FilterChip({ label,active,onPress }:{label:string;active:boolean;onPress:()=>void}) { return <Pressable onPress={onPress} style={[s.filterChip,active&&s.filterChipActive]}><Text numberOfLines={1} style={[s.filterText,active&&s.filterTextActive]}>{label}</Text></Pressable> }
 function Tag({ icon,label }:{icon:keyof typeof Ionicons.glyphMap;label:string}) { return <View style={s.tag}><Ionicons name={icon} size={12} color={C.brand}/><Text numberOfLines={1} style={s.tagText}>{label}</Text></View> }
 
 const s = StyleSheet.create({
   app:{flex:1,backgroundColor:C.canvas}, center:{flex:1,alignItems:'center',justifyContent:'center',gap:12,backgroundColor:C.canvas}, muted:{fontSize:13,color:C.muted,lineHeight:19},
   authPage:{flex:1,backgroundColor:'#eff4ff'},authWrap:{flex:1},authScroll:{flexGrow:1,justifyContent:'center',alignItems:'center',padding:22,gap:22},authHero:{width:'100%',maxWidth:450,alignItems:'center',gap:12,paddingVertical:10},heroLogo:{width:56,height:56,borderRadius:18,backgroundColor:C.brand,alignItems:'center',justifyContent:'center',shadowColor:C.brand,shadowOpacity:.2,shadowRadius:14},heroLogoText:{fontSize:28,fontWeight:'900',color:C.white},heroTitle:{fontSize:27,lineHeight:34,fontWeight:'900',color:C.ink,textAlign:'center',maxWidth:420},heroText:{fontSize:14,lineHeight:21,color:C.muted,textAlign:'center',maxWidth:420},authCard:{width:'100%',maxWidth:450,backgroundColor:C.white,borderRadius:24,padding:20,gap:16,borderWidth:1,borderColor:C.line,shadowColor:'#18315e',shadowOpacity:.08,shadowRadius:18,elevation:2},authToggle:{flexDirection:'row',backgroundColor:'#f1f5f9',borderRadius:12,padding:4},toggleItem:{flex:1,paddingVertical:10,alignItems:'center',borderRadius:9},toggleActive:{backgroundColor:C.white,shadowColor:'#000',shadowOpacity:.08,shadowRadius:4,elevation:1},toggleText:{fontSize:13,fontWeight:'700',color:C.muted},toggleTextActive:{color:C.ink},smallCenter:{fontSize:11,color:C.muted,textAlign:'center'},authFoot:{fontSize:9,fontWeight:'800',letterSpacing:1.5,color:'#8794a9'},
-  header:{height:68,paddingHorizontal:16,flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:C.white},brandMark:{width:38,height:38,borderRadius:13,backgroundColor:C.brand,alignItems:'center',justifyContent:'center'},brandMarkText:{color:C.white,fontSize:21,fontWeight:'900'},brandName:{fontSize:15,fontWeight:'900',color:C.ink},brandSub:{fontSize:10,color:C.muted,marginTop:2},headerAction:{flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:8,paddingVertical:8,borderRadius:10,backgroundColor:C.pale},headerActionText:{fontSize:11,fontWeight:'800',color:C.brand},iconButton:{width:38,height:38,borderRadius:12,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},content:{flex:1,width:'100%',alignSelf:'center',paddingHorizontal:16,paddingTop:18},tabBar:{flexDirection:'row',justifyContent:'space-around',alignItems:'center',paddingTop:9,paddingBottom:Platform.OS==='web'?9:8,borderTopWidth:1,borderTopColor:C.line,backgroundColor:C.white},tabItem:{alignItems:'center',justifyContent:'center',gap:2,minWidth:58},tabText:{fontSize:9,fontWeight:'700',color:C.muted},tabTextActive:{color:C.brand},
-  titleRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},screenTitle:{fontSize:22,fontWeight:'900',color:C.ink},screenSub:{fontSize:12,color:C.muted,marginTop:4},livePill:{paddingHorizontal:9,paddingVertical:5,backgroundColor:C.greenPale,borderRadius:20,flexDirection:'row',alignItems:'center',gap:5},liveDot:{width:6,height:6,borderRadius:4,backgroundColor:C.green},liveText:{fontSize:9,fontWeight:'900',letterSpacing:.8,color:C.green},searchBox:{height:46,paddingHorizontal:12,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:8},searchInput:{flex:1,fontSize:13,color:C.ink},filters:{gap:7,paddingVertical:12,paddingRight:10},filterChip:{borderWidth:1,borderColor:C.line,borderRadius:20,backgroundColor:C.white,paddingHorizontal:12,paddingVertical:7},filterChipActive:{backgroundColor:C.brand,borderColor:C.brand},filterText:{fontSize:11,fontWeight:'700',color:C.muted},filterTextActive:{color:C.white},
+  header:{height:68,paddingHorizontal:16,flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:C.white},brandMark:{width:38,height:38,borderRadius:13,backgroundColor:C.brand,alignItems:'center',justifyContent:'center'},brandMarkText:{color:C.white,fontSize:21,fontWeight:'900'},brandName:{fontSize:15,fontWeight:'900',color:C.ink},brandSub:{fontSize:10,color:C.muted,marginTop:2},headerAction:{flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:8,paddingVertical:8,borderRadius:10,backgroundColor:C.pale},headerActionText:{fontSize:11,fontWeight:'800',color:C.brand},iconButton:{width:38,height:38,borderRadius:12,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},content:{flex:1,width:'100%',alignSelf:'center',paddingHorizontal:16,paddingTop:18},tabBar:{flexDirection:'row',justifyContent:'space-around',alignItems:'center',paddingTop:9,paddingBottom:Platform.OS==='web'?9:8,borderTopWidth:1,borderTopColor:C.line,backgroundColor:C.white},tabItem:{alignItems:'center',justifyContent:'center',gap:2,minWidth:48},tabText:{fontSize:9,fontWeight:'700',color:C.muted},tabTextActive:{color:C.brand},
+  titleRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},screenTitle:{fontSize:22,fontWeight:'900',color:C.ink},screenSub:{fontSize:12,color:C.muted,marginTop:4},livePill:{paddingHorizontal:9,paddingVertical:5,backgroundColor:C.greenPale,borderRadius:20,flexDirection:'row',alignItems:'center',gap:5},liveDot:{width:6,height:6,borderRadius:4,backgroundColor:C.green},liveText:{fontSize:9,fontWeight:'900',letterSpacing:.8,color:C.green},searchBox:{height:46,paddingHorizontal:12,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:8},searchInput:{flex:1,fontSize:13,color:C.ink},filters:{gap:7,paddingVertical:12,paddingRight:10},filterChip:{flexShrink:0,borderWidth:1,borderColor:C.line,borderRadius:20,backgroundColor:C.white,paddingHorizontal:12,paddingVertical:7},filterChipActive:{backgroundColor:C.brand,borderColor:C.brand},filterText:{fontSize:11,fontWeight:'700',color:C.muted},filterTextActive:{color:C.white},
   jobCard:{backgroundColor:C.white,borderRadius:18,padding:14,borderWidth:1,borderColor:C.line,shadowColor:'#14284c',shadowOpacity:.035,shadowRadius:10,elevation:1,gap:12},jobTop:{flexDirection:'row',alignItems:'center',gap:10},companyMark:{width:40,height:40,borderRadius:14,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkText:{fontSize:14,fontWeight:'900',color:C.brand},jobTitle:{fontSize:14,fontWeight:'900',color:C.ink,lineHeight:20},companyText:{fontSize:11,color:C.muted,marginTop:3},postedDate:{fontSize:9,color:C.muted,marginTop:4},priorityBadge:{flexDirection:'row',gap:3,alignItems:'center',borderRadius:20,backgroundColor:'#fff5d9',paddingHorizontal:7,paddingVertical:4},priorityText:{fontSize:8,fontWeight:'900',color:'#946200'},chipRow:{flexDirection:'row',flexWrap:'wrap',gap:6},tag:{flexDirection:'row',alignItems:'center',gap:4,borderRadius:20,paddingHorizontal:8,paddingVertical:5,backgroundColor:'#f4f7ff'},tagText:{fontSize:10,fontWeight:'700',color:'#42516e',maxWidth:120},jobBottom:{borderTopWidth:1,borderTopColor:'#f1f5f9',paddingTop:10,flexDirection:'row',alignItems:'flex-end',justifyContent:'space-between'},caption:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#8793a8'},jobSalary:{fontSize:11,fontWeight:'800',color:C.ink,marginTop:3},viewButton:{flexDirection:'row',alignItems:'center',gap:4,padding:7},viewButtonText:{fontSize:11,fontWeight:'800',color:C.brand},
   centerCard:{flex:1,alignItems:'center',justifyContent:'center',gap:10},empty:{flex:1,alignItems:'center',justifyContent:'center',padding:30,gap:8},emptyIcon:{width:52,height:52,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},emptyTitle:{fontSize:16,fontWeight:'900',color:C.ink},textLink:{padding:8},linkText:{fontSize:12,fontWeight:'800',color:C.brand},errorCard:{alignItems:'center',gap:10,padding:20,backgroundColor:C.white,borderRadius:18,borderWidth:1,borderColor:'#fecaca'},errorTitle:{fontSize:15,fontWeight:'900',color:C.ink},primaryButton:{alignItems:'center',justifyContent:'center',paddingVertical:13,paddingHorizontal:18,backgroundColor:C.brand,borderRadius:13,marginTop:2},primaryButtonText:{fontSize:13,fontWeight:'900',color:C.white},input:{minHeight:46,borderWidth:1,borderColor:C.line,borderRadius:12,paddingHorizontal:12,paddingVertical:10,backgroundColor:C.white,color:C.ink,fontSize:13},fieldLabel:{fontSize:11,fontWeight:'800',color:'#334155'},errorText:{fontSize:12,color:C.red,lineHeight:18},
   modalShade:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(8,20,50,.42)'},sheet:{maxHeight:'92%',width:'100%',maxWidth:760,alignSelf:'center',backgroundColor:C.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:18,paddingTop:10},sheetHandle:{width:40,height:4,borderRadius:3,backgroundColor:'#cbd5e1',alignSelf:'center',marginBottom:13},sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,paddingBottom:12,borderBottomWidth:1,borderBottomColor:C.line,marginBottom:14},sheetTitle:{flex:1,fontSize:19,fontWeight:'900',color:C.ink},sheetHero:{flexDirection:'row',alignItems:'center',gap:12},companyMarkLarge:{width:50,height:50,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkLargeText:{fontSize:16,fontWeight:'900',color:C.brand},sheetCompany:{fontSize:14,fontWeight:'900',color:C.ink,marginBottom:4},detailGrid:{flexDirection:'row',flexWrap:'wrap',gap:8},detailCell:{minWidth:'46%',flex:1,backgroundColor:C.canvas,padding:11,borderRadius:13,borderWidth:1,borderColor:C.line},detailValue:{fontSize:12,fontWeight:'700',color:C.ink,marginTop:4},descriptionCard:{padding:14,borderRadius:16,backgroundColor:C.canvas,borderWidth:1,borderColor:C.line,gap:9},cardTitle:{fontSize:14,fontWeight:'900',color:C.ink},bodyText:{fontSize:12,lineHeight:19,color:'#475569'},contactLine:{paddingVertical:9,borderTopWidth:1,borderTopColor:C.line,gap:3},contactName:{fontSize:12,fontWeight:'800',color:C.ink},contactDetail:{fontSize:12,color:C.muted},applyContact:{minHeight:55,backgroundColor:C.white,borderWidth:1,borderColor:C.line,borderRadius:13,padding:10,flexDirection:'row',alignItems:'center',gap:10,marginTop:8},applyContactTitle:{fontSize:12,fontWeight:'800',color:C.ink},applyContactSub:{fontSize:10,color:C.muted,marginTop:2},
-  profileCard:{padding:16,borderRadius:18,backgroundColor:C.white,borderWidth:1,borderColor:C.line,alignItems:'center',gap:5},profileAvatar:{width:46,height:46,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},profileName:{fontSize:14,fontWeight:'900',color:C.ink},signOut:{minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},signOutText:{fontSize:12,fontWeight:'800',color:C.red},planNote:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:13,backgroundColor:C.greenPale,borderRadius:15},singleUnlock:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,padding:15,borderRadius:16,backgroundColor:C.pale,borderWidth:1,borderColor:'#cad8ff'},singleUnlockTitle:{fontSize:13,fontWeight:'900',color:C.ink},singleUnlockSub:{flex:1,fontSize:10,color:C.muted},planCard:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planTitle:{fontSize:14,fontWeight:'900',color:C.ink},planDesc:{fontSize:10,color:C.muted,marginTop:4},planPrice:{fontSize:19,fontWeight:'900',color:C.ink},planDuration:{fontSize:10,color:C.muted},outlineButton:{borderWidth:1,borderColor:C.brand,borderRadius:11,paddingHorizontal:12,paddingVertical:8},outlineText:{fontSize:11,fontWeight:'800',color:C.brand},infoHero:{alignItems:'center',padding:18,borderRadius:18,backgroundColor:C.pale,gap:8},infoItem:{padding:13,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:9}
+  profileCard:{padding:16,borderRadius:18,backgroundColor:C.white,borderWidth:1,borderColor:C.line,alignItems:'center',gap:5},profileSection:{padding:14,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line,gap:11},sectionHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:9},entryCard:{padding:11,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fbfdff'},addButton:{minHeight:38,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,paddingHorizontal:10,borderRadius:11,borderWidth:1,borderColor:'#bfceff',backgroundColor:'#f2f6ff'},addButtonText:{fontSize:11,fontWeight:'800',color:C.brand},smallAction:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:11,borderRadius:10,backgroundColor:'#edf3ff'},smallActionText:{fontSize:11,fontWeight:'800',color:C.brand},smallDanger:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:10,borderRadius:10,backgroundColor:'#fff1f0'},smallDangerText:{fontSize:11,fontWeight:'800',color:C.red},segmentedControl:{flexDirection:'row',padding:4,borderRadius:13,backgroundColor:'#eef2ff'},segmentOption:{flex:1,minHeight:42,alignItems:'center',justifyContent:'center',borderRadius:10},segmentOptionActive:{backgroundColor:C.brand},segmentText:{fontSize:12,fontWeight:'800',color:C.muted},segmentTextActive:{color:C.white},presentBadge:{overflow:'hidden',paddingHorizontal:10,paddingVertical:6,borderRadius:16,backgroundColor:C.greenPale,color:C.green,fontSize:10,fontWeight:'900'},infoCallout:{flexDirection:'row',alignItems:'flex-start',gap:8,padding:11,borderRadius:12,backgroundColor:C.pale},totalExperienceCard:{flexDirection:'row',alignItems:'center',gap:8,padding:12,borderRadius:12,backgroundColor:C.pale},compactProfileCard:{minWidth:0,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line},profileAvatar:{width:46,height:46,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center',overflow:'hidden'},resumeIcon:{width:40,height:40,borderRadius:13,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},compactAction:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,borderWidth:1,borderColor:C.line,borderRadius:10,paddingHorizontal:9,paddingVertical:8},compactActionText:{fontSize:10,fontWeight:'800',color:C.brand},resumeRow:{flexDirection:'row',alignItems:'center',gap:8,padding:11,borderRadius:13,backgroundColor:C.white,borderWidth:1,borderColor:C.line},iconButtonSmall:{width:34,height:34,borderRadius:10,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},profileName:{fontSize:14,fontWeight:'900',color:C.ink},signOut:{minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},signOutText:{fontSize:12,fontWeight:'800',color:C.red},planNote:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:13,backgroundColor:C.greenPale,borderRadius:15},singleUnlock:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,padding:15,borderRadius:16,backgroundColor:C.pale,borderWidth:1,borderColor:'#cad8ff'},singleUnlockTitle:{fontSize:13,fontWeight:'900',color:C.ink},singleUnlockSub:{flex:1,fontSize:10,color:C.muted},planCard:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planCardMobile:{width:'100%',minWidth:0,alignItems:'flex-start',gap:11,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planHeadingRow:{width:'100%',minWidth:0,flexDirection:'row',alignItems:'flex-start',justifyContent:'space-between',gap:8},planTitle:{fontSize:14,fontWeight:'900',color:C.ink},planDesc:{fontSize:10,color:C.muted,marginTop:4},planPrice:{fontSize:19,fontWeight:'900',color:C.ink},planDuration:{fontSize:10,color:C.muted},outlineButton:{borderWidth:1,borderColor:C.brand,borderRadius:11,paddingHorizontal:12,paddingVertical:8},outlineText:{fontSize:11,fontWeight:'800',color:C.brand},infoHero:{alignItems:'center',padding:18,borderRadius:18,backgroundColor:C.pale,gap:8},infoItem:{padding:13,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:9}
 })

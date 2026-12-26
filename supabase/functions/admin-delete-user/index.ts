@@ -57,13 +57,26 @@ Deno.serve(async (request: Request) => {
     return jsonResponse({ error: 'Verify your authenticator code (MFA) before using administrator tools.' }, 403)
   }
 
-  let body: { userId?: unknown }
+  let body: { userId?: unknown; requestId?: unknown }
   try {
-    body = await request.json() as { userId?: unknown }
+    body = await request.json() as { userId?: unknown; requestId?: unknown }
   } catch {
     return jsonResponse({ error: 'A valid account ID is required.' }, 400)
   }
   const targetId = typeof body.userId === 'string' ? body.userId : ''
+  const requestId = typeof body.requestId === 'string' ? body.requestId : ''
+  let pendingDeleteRequest: { id: string; user_id: string | null } | null = null
+  if (requestId) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+      return jsonResponse({ error: 'A valid deletion request ID is required.' }, 400)
+    }
+    const requestAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
+    const { data: requestRow, error: requestError } = await requestAdmin.from('account_delete_requests')
+      .select('id,user_id,status').eq('id', requestId).maybeSingle()
+    if (requestError || !requestRow) return jsonResponse({ error: 'The deletion request could not be verified.' }, 404)
+    if (requestRow.status !== 'pending' || requestRow.user_id !== targetId) return jsonResponse({ error: 'This deletion request is no longer pending for that account.' }, 409)
+    pendingDeleteRequest = requestRow
+  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)) {
     return jsonResponse({ error: 'A valid account ID is required.' }, 400)
   }
@@ -102,6 +115,13 @@ Deno.serve(async (request: Request) => {
 
   const { error: deleteError } = await adminClient.auth.admin.deleteUser(targetId)
   if (deleteError) return jsonResponse({ error: 'Supabase could not delete this account.' }, 500)
+  if (pendingDeleteRequest) {
+    const { error: reviewError } = await adminClient.from('account_delete_requests').update({
+      status: 'approved', reviewed_at: new Date().toISOString(), reviewed_by: actor.id,
+      admin_note: 'Approved; account permanently deleted by administrator.',
+    }).eq('id', pendingDeleteRequest.id).eq('status', 'pending')
+    if (reviewError) return jsonResponse({ error: 'The account was deleted, but its request could not be marked approved. Review the request record.' }, 500)
+  }
 
   return jsonResponse({ ok: true })
 })
