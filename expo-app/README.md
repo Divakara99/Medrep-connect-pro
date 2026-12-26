@@ -1,6 +1,6 @@
 # MedRep Connect Pro — Expo client
 
-This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.1` / versionCode `30` so the next Play build is newer than the existing `1.1.0` / `29` release.
+This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.2` / versionCode `31`.
 
 ## Local development
 
@@ -18,7 +18,7 @@ npx expo prebuild --platform android
 npx expo run:android
 ```
 
-The installable CI APK is built from the Gradle `release` variant so Metro bundles `index.android.bundle` into the APK. It is signed with the generated debug key for sideload testing; it is not a Play Store-signed release.
+The installable CI APK is built from the Gradle `release` variant so Metro bundles `index.android.bundle` into the APK. AndroidX Room/WorkManager constructors are explicitly kept for R8 release builds to prevent a native startup crash. It is signed with the generated debug key for sideload testing; it is not a Play Store-signed release.
 
 Use a custom development build or Play-installed app for native billing and ad testing; Expo Go does not include these native SDKs. `android/` is generated from the Expo config and is intentionally ignored by Git.
 

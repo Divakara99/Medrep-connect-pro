@@ -2,7 +2,7 @@
   "expo": {
     "name": "MedRep Connect Pro",
     "slug": "medrep-connect-expo",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "medrepconnect",
@@ -10,8 +10,8 @@
     "splash": { "image": "./assets/icon.png", "resizeMode": "contain", "backgroundColor": "#f4f7fb" },
     "newArchEnabled": true,
     "platforms": ["android", "web"],
-    "android": { "package": "in.medrepconnect.app", "versionCode": 30, "blockedPermissions": ["android.permission.RECORD_AUDIO"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#2155f5" } },
+    "android": { "package": "in.medrepconnect.app", "versionCode": 31, "blockedPermissions": ["android.permission.RECORD_AUDIO"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#2155f5" } },
     "web": { "bundler": "metro", "name": "MedRep Connect Pro" },
-    "plugins": ["expo-secure-store", "expo-document-picker", ["expo-image-picker", { "photosPermission": "Allow MedRep Connect Pro to use a selected profile photo.", "cameraPermission": false }], "react-native-iap", ["react-native-google-mobile-ads", { "androidAppId": "ca-app-pub-3694622521401615~5426441207" }]]
+    "plugins": ["expo-secure-store", "expo-document-picker", ["expo-image-picker", { "photosPermission": "Allow MedRep Connect Pro to use a selected profile photo.", "cameraPermission": false }], "react-native-iap", ["react-native-google-mobile-ads", { "androidAppId": "ca-app-pub-3694622521401615~5426441207" }], ["expo-build-properties", { "android": { "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }" } }]]
   }
 }
