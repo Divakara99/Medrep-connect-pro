@@ -235,9 +235,10 @@ export function JobDetail({
                   <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Contact number" placeholder="+91 90000 00000" />
                   <LockedValue label="Manager alternate number" placeholder="+91 80000 00000" />
+                  <LockedValue label="Additional hiring contacts" placeholder="Names and numbers" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Company name open ✓ for {unlockWindow.label} more. Contacts still need a pass.
+                  Company name open ✓ for {unlockWindow.label} more. Hiring contacts remain private until full contact access is unlocked.
                 </p>
               </>
             ) : !fullDetails ? (
@@ -248,18 +249,26 @@ export function JobDetail({
                   <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Contact number" placeholder="+91 90000 00000" />
                   <LockedValue label="Manager alternate number" placeholder="+91 80000 00000" />
+                  <LockedValue label="Additional hiring contacts" placeholder="Names and numbers" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Only these five wait for a pass. Everything else is free.
+                  Company and all hiring contact details stay private until an eligible subscription or per-job unlock.
                 </p>
               </>
             ) : (
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <SensitiveValue label="Company name" value={job.company} />
                 <SensitiveValue label="Manager name" value={job.manager || ''} />
+                <Field label="Contact designation" value={job.managerDesignation || ''} />
                 <Field label="Manager email" value={job.managerEmail || ''} />
                 <SensitiveValue label="ABM/ASM number" value={job.contact || ''} />
                 <SensitiveValue label="Manager alternate number" value={normalizeIndianMobile(job.managerAltPhone || '')} plus />
+                {(job.hiringContacts ?? []).map((contact, index) => <div key={`${contact.phone}-${index}`} className="col-span-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Hiring contact {index + 2}</div>
+                  <div className="text-sm font-semibold text-slate-900">{contact.name}{contact.designation ? ` · ${contact.designation}` : ''}</div>
+                  <div className="text-sm text-slate-700">+91 {normalizeIndianMobile(contact.phone)}</div>
+                  {contact.email && <div className="text-sm text-slate-700 break-all">{contact.email}</div>}
+                </div>)}
                 <Field label="Posted on" value={postedOn(job.postedAt)} />
               </div>
             )}
@@ -346,17 +355,21 @@ export function ApplyConfirmSheet({
   channel: 'email' | 'whatsapp' | null
   resume?: ResumeRecord | null
   onClose: () => void
-  onSelectChannel: (channel: 'email' | 'whatsapp') => void
+  onSelectChannel: (channel: 'email' | 'whatsapp', phone?: string, email?: string, contactName?: string) => void
   busy?: boolean
 }) {
   const email = (job?.managerEmail || '').trim()
-  const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  const phoneSource = [job?.contact, job?.managerAltPhone].find((value) => Boolean(normalizeWhatsAppNumber(value)))
-  const phone = normalizeWhatsAppNumber(phoneSource)
-  const hasPhone = Boolean(phone)
-  const phoneLabel = phoneSource === job?.managerAltPhone && phoneSource
-    ? `+91 ${normalizeIndianMobile(phoneSource)}`
-    : phoneSource || ''
+  const emailOptions = job ? [
+    ...(email ? [{ name: job.manager || 'Hiring contact', email }] : []),
+    ...(job.hiringContacts ?? []).filter((contact) => contact.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)).map((contact) => ({ name: contact.name, email: contact.email as string })),
+  ] : []
+  const hasEmail = emailOptions.length > 0
+  const phoneOptions = job ? [
+    ...(job.contact ? [{ name: job.manager || 'Hiring contact', phone: job.contact }] : []),
+    ...(job.managerAltPhone ? [{ name: 'Alternate contact', phone: job.managerAltPhone }] : []),
+    ...(job.hiringContacts ?? []).map((contact) => ({ name: contact.name, phone: contact.phone })),
+  ].filter((item) => Boolean(normalizeWhatsAppNumber(item.phone))) : []
+  const hasPhone = phoneOptions.length > 0
 
   return (
     <Modal open={!!job} onClose={onClose} title="Choose how to apply">
@@ -365,32 +378,36 @@ export function ApplyConfirmSheet({
           <p className="text-sm text-slate-700">
             Choose WhatsApp or email for <span className="font-bold">{job.title}</span> at {job.company || 'this company'}.
           </p>
-          <button
+          {phoneOptions.map((option, index) => <button
+            key={`${option.phone}-${index}`}
             type="button"
-            onClick={() => onSelectChannel('whatsapp')}
-            disabled={busy || !hasPhone}
+            onClick={() => onSelectChannel('whatsapp', option.phone, undefined, option.name)}
+            disabled={busy}
             className="flex w-full items-center gap-3 rounded-xl bg-emerald-50 p-3 text-left ring-1 ring-emerald-200 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true" className="text-xl">💬</span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold text-slate-900">WhatsApp</span>
-              <span className="block truncate text-xs text-slate-600">{hasPhone ? phoneLabel : 'No manager contact number on file'}</span>
+              <span className="block text-sm font-bold text-slate-900">WhatsApp · {option.name}</span>
+              <span className="block truncate text-xs text-slate-600">+91 {normalizeIndianMobile(option.phone)}</span>
             </span>
             <span className="shrink-0 text-sm font-bold text-emerald-800">{busy && channel === 'whatsapp' ? 'Opening…' : 'Open →'}</span>
-          </button>
-          <button
+          </button>)}
+          {!hasPhone && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">No manager contact number on file</p>}
+          {emailOptions.map((option, index) => <button
+            key={`${option.email}-${index}`}
             type="button"
-            onClick={() => onSelectChannel('email')}
-            disabled={busy || !hasEmail}
+            onClick={() => onSelectChannel('email', undefined, option.email, option.name)}
+            disabled={busy}
             className="flex w-full items-center gap-3 rounded-xl bg-brand-50 p-3 text-left ring-1 ring-brand-200 transition hover:bg-brand-100 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true" className="text-xl">✉️</span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold text-slate-900">Email</span>
-              <span className="block truncate text-xs text-slate-600">{hasEmail ? email : 'No manager email on file'}</span>
+              <span className="block text-sm font-bold text-slate-900">Email · {option.name}</span>
+              <span className="block truncate text-xs text-slate-600">{option.email}</span>
             </span>
             <span className="shrink-0 text-sm font-bold text-brand-800">{busy && channel === 'email' ? 'Opening…' : 'Open →'}</span>
-          </button>
+          </button>)}
+          {!hasEmail && <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">No hiring contact email on file</p>}
           {resume ? (
             <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
               To attach your resume to an email, download it here first; then attach it after your mail app opens.

@@ -521,17 +521,17 @@ export default function App() {
     setApplyJob(job)
   }
 
-  async function selectApplicationChannel(channel: 'email' | 'whatsapp') {
+  async function selectApplicationChannel(channel: 'email' | 'whatsapp', phone?: string, email?: string, contactName?: string) {
     if (!applyJob || !user || applyBusy) return
     const job = applyJob
     setApplyChannel(channel)
     setApplyBusy(true)
     try {
-      const result = await openApplication(user, job, resume, channel)
+      const result = await openApplication(user, job, resume, channel, phone, email, contactName)
       if (result.ok) {
         const opened = result.channel === 'email'
-          ? `Mail app opened — send to ${job.manager || 'manager'} ✉️`
-          : `WhatsApp opened — message ${job.manager || 'manager'} 💬`
+          ? `Mail app opened — send to ${contactName || job.manager || 'manager'} ✉️`
+          : `WhatsApp opened — message ${contactName || job.manager || 'manager'} 💬`
         showToast(result.historyError ? `${opened} ${result.historyError}` : opened)
         setApplyJob(null)
         setApplyChannel(null)
@@ -919,7 +919,7 @@ export default function App() {
             setApplyChannel(null)
           }
         }}
-        onSelectChannel={(channel) => { void selectApplicationChannel(channel) }}
+        onSelectChannel={(channel, phone, email, contactName) => { void selectApplicationChannel(channel, phone, email, contactName) }}
       />
 
       {toast && (

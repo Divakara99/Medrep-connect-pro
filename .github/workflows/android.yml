@@ -1,36 +1,10 @@
-name: Android (MedRep Pro)
+name: Legacy Capacitor Android (manual only)
 
-# Produces:
-#   - a debug APK you can install on your phone (every run), and
-#   - a signed release AAB for Google Play (when the signing secrets exist).
-# The release job SKIPS (does not fail) until ANDROID_KEYSTORE_BASE64 and the
-# other secrets in ANDROID.md are added, so forks/PRs stay green.
-
+# Kept temporarily for recovery builds of the previous Capacitor client.
+# Expo Android builds are handled by expo-android.yml; this workflow must not
+# publish the old client automatically while the migration is in progress.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'capacitor.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'src/**'
-      - 'public/**'
-      - 'index.html'
-      - 'vite.config.ts'
-      - '.github/workflows/android.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - 'capacitor.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'src/**'
-      - 'public/**'
-      - 'index.html'
-      - 'vite.config.ts'
-      - '.github/workflows/android.yml'
 
 permissions:
   contents: read

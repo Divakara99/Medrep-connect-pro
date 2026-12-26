@@ -9,6 +9,7 @@ export type VacancyExtraction = Partial<{
   contact: string
   managerAltPhone: string
   managerEmail: string
+  additionalContacts: string
   location: string
   hq: string
   division: string
@@ -426,6 +427,19 @@ export function extractVacancyFields(source: string): VacancyExtraction {
     if (phones[0]) result.contact = phones[0]
     if (phones[1]) result.managerAltPhone = phones[1]
   }
+  if (phones.length > 2) {
+    const namedByPhone = new Map<string, string>()
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]
+      for (const phone of firstPhoneNumbers(line)) {
+        const phonePattern = /\+?\s*\d[\d\s().-]{7,}\d/g
+        const name = cleanPersonName(line.replace(phonePattern, ' ').replace(/^(?:mobile|mob|phone|tel|whatsapp|contact)\s*[:：-]?/i, '').trim())
+          ?? cleanPersonName(CONTACT_CHANNEL.test(line) ? lines[index - 1] ?? '' : '')
+        if (name) namedByPhone.set(phone, name)
+      }
+    }
+    result.additionalContacts = phones.slice(2).map((phone, index) => `${namedByPhone.get(phone) ?? `Hiring contact ${index + 3}`} | | ${phone}`).join('; ')
+  }
 
   const contactBlockStart = lines.findIndex((line) => CONTACT_BLOCK_HEADING.test(line))
   if (contactBlockStart >= 0) {
@@ -448,7 +462,7 @@ export function extractVacancyFields(source: string): VacancyExtraction {
 /** Stable normalized snapshot used to make a duplicate approval apply only to the reviewed draft. */
 export function vacancyDraftFingerprint(fields: Record<string, unknown>): string {
   const keys = [
-    'title', 'company', 'manager', 'contact', 'managerAltPhone', 'managerEmail', 'location',
+    'title', 'company', 'manager', 'contact', 'managerAltPhone', 'managerEmail', 'additionalContacts', 'location',
     'hq', 'division', 'category', 'salary', 'experience', 'description', 'qualification',
     'ageLimit', 'vacancyCount',
   ]

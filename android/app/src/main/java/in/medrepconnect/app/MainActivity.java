@@ -166,9 +166,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     public void saveTemplateFromBridge(String assetPath, String fileName, String mimeType, PluginCall call) {
-        if (assetPath == null || !(assetPath.equals("templates/vacancy-template.jpg")
-                || assetPath.equals("templates/vacancy-template.docx")
-                || assetPath.equals("templates/vacancy-bulk-template.csv"))) {
+        if (assetPath == null || !(assetPath.equals("templates/medrep_vacancy_template.csv")
+                || assetPath.equals("templates/medrep_vacancy_template.txt"))) {
             call.reject("That template is not available for download.");
             return;
         }

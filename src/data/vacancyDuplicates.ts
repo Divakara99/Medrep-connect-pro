@@ -15,7 +15,7 @@ export type VacancyDuplicateCheck = {
 }
 
 export type VacancyDuplicateFields = Pick<Job,
-  'title' | 'company' | 'manager' | 'contact' | 'managerAltPhone' | 'managerEmail' | 'rolePosition' |
+  'title' | 'company' | 'manager' | 'contact' | 'managerAltPhone' | 'managerEmail' | 'hiringContacts' | 'rolePosition' |
   'location' | 'hq' | 'division' | 'category' | 'salary' | 'experience' |
   'qualification' | 'ageLimit' | 'vacancyCount' | 'description'
 >

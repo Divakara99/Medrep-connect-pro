@@ -1,0 +1,43 @@
+{
+  "name": "medrep-connect-expo",
+  "private": true,
+  "version": "1.1.1",
+  "main": "expo/AppEntry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "web": "expo start --web",
+    "export:web": "expo export --platform web",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.0",
+    "@react-native-async-storage/async-storage": "^2.2.0",
+    "@supabase/supabase-js": "^2.117.3",
+    "expo": "~58.1.5",
+    "expo-crypto": "~58.0.0",
+    "expo-document-picker": "~58.0.0",
+    "expo-file-system": "~58.0.0",
+    "expo-image-picker": "~58.0.0",
+    "expo-secure-store": "~58.0.0",
+    "expo-sharing": "~58.0.0",
+    "expo-status-bar": "~58.0.0",
+    "expo-system-ui": "~58.0.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "^0.88.2",
+    "react-native-google-mobile-ads": "^17.6.1",
+    "react-native-iap": "^14.4.15",
+    "react-native-nitro-modules": "^0.29.8",
+    "react-native-razorpay": "^3.0.0",
+    "react-native-safe-area-context": "^5.6.2",
+    "react-native-url-polyfill": "^3.0.0",
+    "react-native-web": "^0.21.2",
+    "react-native-webview": "^17.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "~19.2.0",
+    "typescript": "~6.0.2"
+  }
+}

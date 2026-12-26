@@ -1,5 +1,25 @@
 # Play Console release notes
 
+## 1.1.0 — English (India) and English (US)
+
+The current Play Console listing requests these two locales. Paste both blocks into its release-notes field:
+
+```
+<en-IN>
+• Add multiple named hiring contacts and phone numbers to vacancies. Applicants can choose which contact to reach.
+• Vacancy suggestions stay private until an administrator approves them.
+• Template downloads now save correctly in the Android app.
+</en-IN>
+```
+
+```
+<en-US>
+• Add multiple named hiring contacts and phone numbers to job postings. Applicants can choose which contact to reach.
+• Job suggestions stay private until an administrator approves them.
+• Template downloads now save correctly in the Android app.
+</en-US>
+```
+
 Play requires every language's notes to be **wrapped in that language's tag**.
 Plain text is rejected with:
 

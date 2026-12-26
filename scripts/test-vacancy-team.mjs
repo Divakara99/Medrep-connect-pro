@@ -128,6 +128,9 @@ try {
   const manualRoleMigration = await readFile(new URL('../supabase/role_position_manual_entry.sql', import.meta.url), 'utf8')
   await db.exec(manualRoleMigration)
   await db.exec(manualRoleMigration) // Custom Role/Position persistence is repeatable.
+  const hiringContactsMigration = await readFile(new URL('../supabase/vacancy_hiring_contacts.sql', import.meta.url), 'utf8')
+  await db.exec(hiringContactsMigration)
+  await db.exec(hiringContactsMigration) // Contact privacy and RPC overrides are repeatable.
 
   // 1. Backfill: earlier vacancies are counted once, labelled 'earlier'.
   await asAdmin()
@@ -140,7 +143,7 @@ try {
   await asTeam()
   const posted = (await db.query(
     `SELECT public.employee_post_vacancy($1::jsonb) AS job`,
-    [JSON.stringify(fields({ category: 'Field', rolePosition: 'Key Account Manager', contact: '+91 98765 43210', managerEmail: 'hr@acme.example' }))],
+    [JSON.stringify(fields({ category: 'Field', rolePosition: 'Key Account Manager', contact: '+91 98765 43210', managerEmail: 'hr@acme.example', hiringContacts: [{ name: 'Ravi Kumar', designation: 'HR', phone: '+91 91234 56780', email: 'ravi@acme.example' }] }))],
   )).rows[0].job
   assert.match(posted.id, /^[0-9a-f-]{36}$/)
   assert.equal(posted.title, 'Medical Representative')
@@ -150,6 +153,7 @@ try {
   assert.equal(stored.category, 'Field', 'custom Role/Position uses Field only as its internal group')
   assert.equal(stored.rolePosition, 'Key Account Manager', 'the custom Role/Position is persisted verbatim')
   assert.equal(stored.pinned, false, 'the team cannot pin vacancies')
+  assert.deepEqual(stored.hiringContacts, [{ name: 'Ravi Kumar', designation: 'HR', phone: '9123456780', email: 'ravi@acme.example' }], 'the team can persist additional contacts through the shared secure RPC')
   assert.equal(stored.qualification, 'B.Pharm')
   assert.equal(stored.ageLimit, 'Below 30 years')
   assert.equal(stored.vacancyCount, '1 position')

@@ -13,9 +13,12 @@ const [poster, migration, form, detail, jobs, auth] = await Promise.all([
 assert.match(poster, /MAX_VACANCY_POSTER_BYTES = 8 \* 1024 \* 1024/)
 assert.match(poster, /new Set\(\['image\/jpeg', 'image\/png', 'image\/webp'\]\)/)
 assert.match(poster, /createSignedUrl\(path, 900\)/)
-assert.match(form, /uploadVacancyPoster\(sourceImage\)/)
-assert.match(form, /updateJob\(job\.id,\s*\{[\s\S]*?posterPath, sourceType,[\s\S]*?extraFields: cleanExtraFields\(extraFields\)/)
-assert.match(form, /addJob\(\{[\s\S]*?posterPath, sourceType,[\s\S]*?extraFields: cleanExtraFields\(extraFields\)/)
+assert.doesNotMatch(form, /uploadVacancyPoster|sourceImage/,
+  'new vacancy forms do not expose flyer uploads')
+assert.match(form, /updateJob\(job\.id,\s*\{[\s\S]*?sourceType,[\s\S]*?extraFields: cleanExtraFields\(extraFields\)/)
+assert.match(form, /addJob\(\{[\s\S]*?sourceType,[\s\S]*?extraFields: cleanExtraFields\(extraFields\)/)
+assert.match(jobs, /const updated = \{ \.\.\.previous, \.\.\.patch, id \}/,
+  'editing a vacancy preserves its existing poster metadata when the form omits it')
 assert.match(detail, /fullDetails && <VacancyPoster path=\{job\.posterPath\}/)
 assert.match(detail, /vacancyPosterSignedUrl\(path\)/)
 assert.match(jobs, /posterPath: typeof row\.posterPath === 'string' \? row\.posterPath/)

@@ -68,10 +68,10 @@ const rolePositionRows = parseCsv('Title,Company,Role/Position,Contact number,Ci
 assert.equal(rolePositionRows[0].rolePosition, 'MR', 'Role/Position is the visible CSV label')
 const customPositionRows = parseCsv('Title,Company,Role/Position,Contact number,City\nArea Sales Lead,Acme,Key Account Manager,9876543210,Hyderabad\n')
 assert.equal(customPositionRows[0].rolePosition, 'Key Account Manager', 'CSV Role/Position preserves a manually entered value')
-const completeCsvValues = ['Territory Sales Executive', 'Acme Pharma', 'Key Account Manager', 'Asha Nair', '9876543210', '9123456780', 'asha@example.com', 'Bengaluru', 'Bengaluru HQ', 'Pharma', '₹4 LPA', '1-3 years', 'B.Pharm', 'Below 30 years', '2', 'Promote products']
+const completeCsvValues = ['Territory Sales Executive', 'Acme Pharma', 'Key Account Manager', 'Asha Nair', '9876543210', '9123456780', 'asha@example.com', '', 'Bengaluru', 'Bengaluru HQ', 'Pharma', '₹4 LPA', '1-3 years', 'B.Pharm', 'Below 30 years', '2', 'Promote products']
 const completeCsv = parseCsv(`${VACANCY_CSV_HEADERS.join(',')}\n${completeCsvValues.map((value) => `"${value.replaceAll('"', '""')}"`).join(',')}\n`)[0]
 assert.deepEqual(
-  [completeCsv.title, completeCsv.company, completeCsv.rolePosition, completeCsv.manager, completeCsv.contact, completeCsv.alternateContact, completeCsv.managerEmail, completeCsv.city, completeCsv.hq, completeCsv.division, completeCsv.salary, completeCsv.experience, completeCsv.qualification, completeCsv.ageLimit, completeCsv.vacancyCount, completeCsv.description],
+  [completeCsv.title, completeCsv.company, completeCsv.rolePosition, completeCsv.manager, completeCsv.contact, completeCsv.alternateContact, completeCsv.managerEmail, completeCsv.additionalContacts, completeCsv.city, completeCsv.hq, completeCsv.division, completeCsv.salary, completeCsv.experience, completeCsv.qualification, completeCsv.ageLimit, completeCsv.vacancyCount, completeCsv.description],
   completeCsvValues,
   'every CSV template column is mapped to the intended field in header order',
 )
@@ -149,8 +149,9 @@ assert.match(vacancyForm, /Other — enter manually/, 'the form offers the reque
 assert.match(vacancyForm, /rolePosition: manualRolePosition \? customRolePosition\.trim\(\) : undefined/, 'the form saves the manually entered Role/Position')
 assert.match(vacancyForm, /✨ Generate draft/, 'the form can draft a description from its vacancy details')
 assert.match(vacancyForm, /no external AI service is called/, 'description drafting does not leak data to an unconfigured AI service')
-assert.ok((vacancyForm.match(/<summary[^>]*>Read more<\/summary>/g) ?? []).length >= 3, 'vacancy upload guidance, paste-review help and extra-field help are collapsible under Read more')
-assert.match(vacancyForm, /Paste vacancy notice text or a completed Word template, then review suggested values/)
+assert.ok((vacancyForm.match(/<summary[^>]*>Read more<\/summary>/g) ?? []).length >= 2, 'paste-review help and extra-field help remain collapsible under Read more')
+assert.match(vacancyForm, /<details[^>]*>[\s\S]*?<summary[^>]*>Vacancy upload guidance<\/summary>[\s\S]*?Paste vacancy notice text or upload a completed CSV, then review suggested values/,
+  'multi-line vacancy upload guidance stays collapsed until requested')
 assert.deepEqual(bulkTemplate.trim().split(','), VACANCY_CSV_HEADERS, 'the downloadable CSV template has distinct contact and email columns')
 const paymentsStart = admin.indexOf('function PaymentsTab(')
 const paymentsEnd = admin.indexOf('\nfunction ', paymentsStart + 1)
@@ -189,33 +190,26 @@ assert.match(admin, /deleteReasonProblem\(duplicateReason\)/, 'duplicate removal
 
 // ------------------------------------------------------- pasted text is opt-in
 const form = await read('src/components/VacancyForm.tsx')
-const jpgTemplate = await readFile(new URL('../public/templates/vacancy-template.jpg', import.meta.url))
-const docxTemplate = await readFile(new URL('../public/templates/vacancy-template.docx', import.meta.url))
-const docxText = docxTemplate.toString('utf8')
-const imageTemplate = await read('public/templates/vacancy-template.svg')
-assert.deepEqual([...jpgTemplate.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the image template is an actual JPEG file')
-assert.match(form, /templates\/vacancy-template\.jpg/, 'vacancy upload offers a downloadable JPG template')
-assert.match(form, /templates\/vacancy-template\.docx/, 'vacancy upload offers an editable Word document')
-assert.deepEqual([...docxTemplate.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04], 'the editable Word template is a real DOCX ZIP package')
-assert.match(docxText, /<w:t[^>]*>Data<\/w:t>/, 'the Word template has a Data column')
-assert.match(docxText, /<w:t[^>]*>Entry<\/w:t>/, 'the Word template has an editable Entry column')
-assert.match(docxText, /<w:t[^>]*>HQ \/ Area<\/w:t>/, 'the editable Word template uses the HQ / Area label')
-assert.match(docxText, /<w:t[^>]*>Role\/Position<\/w:t>/, 'the editable Word template uses Role/Position, not Category')
-assert.doesNotMatch(docxText, /HQ \/ territory|HQ \(MR \/ ABM\)/, 'the editable Word template has no obsolete HQ label')
-assert.match(docxText, /Contact number/, 'the Word template covers contact details')
-assert.match(docxText, /Alternate contact number/, 'the alternate contact has its own field')
-assert.match(docxText, /Manager email/, 'email has its own field')
-assert.match(docxText, /50 characters/, 'each Word entry box is sized for a long response')
-assert.equal((docxText.match(/w:trHeight w:val="720" w:hRule="atLeast"/g) ?? []).length, 15, 'the compact Word template keeps all standard fields within its single-page layout')
-assert.match(docxText, /w:trHeight w:val="1500" w:hRule="atLeast"/, 'the single-page Word template still gives the job description a larger entry area')
-assert.match(imageTemplate, />Data</, 'the image template has a Data column')
-assert.match(imageTemplate, />Entry</, 'the image template has an Entry column')
-assert.match(imageTemplate, />HQ \/ Area</, 'the image template source uses the HQ / Area label')
-assert.match(imageTemplate, />Role\/Position</, 'the image template source uses Role/Position, not Category')
-assert.doesNotMatch(imageTemplate, /HQ \(MR \/ ABM\)/, 'the image template source has no obsolete HQ label')
-assert.match(imageTemplate, /Contact number/i, 'the image template covers contact details')
-assert.match(imageTemplate, /50 characters/i, 'the image template advertises the entry capacity')
-assert.match(form, /fill the Entry column, copy the table, and paste it here/, 'admins are told how to use the Word template without photo OCR')
+const csvDownloadAsset = await read('public/templates/medrep_vacancy_template.csv')
+const textDownloadAsset = await read('public/templates/medrep_vacancy_template.txt')
+assert.ok(csvDownloadAsset.startsWith('job_title,company_name,role,'), 'the downloadable CSV asset is present with its header row')
+assert.ok(textDownloadAsset.trim().length > 0, 'the downloadable text template asset is present')
+assert.doesNotMatch(form, /vacancy-template\.(?:jpg|docx)|Download JPG reference|Download editable Word template/,
+  'JPG and Word upload templates are no longer offered')
+assert.doesNotMatch(form, /templates\/medrep_vacancy_template\.csv/,
+  'the CSV download is not duplicated in the parent upload panel')
+assert.equal((form.match(/Download text template/g) ?? []).length, 1,
+  'the text template download appears once in the text-paste panel')
+assert.equal((bulkUpload.match(/Download CSV template/g) ?? []).length, 1,
+  'the CSV template download appears once in the bulk CSV panel')
+assert.doesNotMatch(bulkUpload, /medrep_vacancy_template\.txt/,
+  'the text template is not duplicated in the CSV panel')
+assert.match(bulkUpload, /<details[^>]*>[\s\S]*?<summary[^>]*>CSV posting instructions<\/summary>[\s\S]*?Fill one vacancy per CSV row/,
+  'multi-line CSV posting instructions are collapsed')
+assert.match(bulkUpload, /<details[^>]*>[\s\S]*?<summary[^>]*>CSV rules and file limit<\/summary>[\s\S]*?Keep Contact number,[\s\S]*?Maximum \{MAX_ROWS\}/,
+  'multi-line CSV format guidance and limits are collapsed')
+assert.match(form, /Paste vacancy notice text or upload a completed CSV/,
+  'the import panel explains the remaining supported input methods')
 assert.match(form, /normalizeVacancyEntryTableText\(sourceText\.trim\(\)\)/, 'pasted Word tables are normalized from Data/Entry columns before extraction')
 assert.doesNotMatch(form, /applyExtractedFields\((?:extracted|fields)\)(?!\s*\))/, 'reading text must not fill the form by itself')
 assert.match(form, /setReview\(\{ fields: extracted, picked, extras \}\)/, 'the reader only lists what it found, with any extra details')
@@ -239,4 +233,4 @@ assert.match(admin, /sm:grid-cols-\[minmax\(0,2\.2fr\)_minmax\(0,1fr\)_minmax\(0
 assert.match(admin, /function postedOn\(ms: number\): string/, 'the Posted column has one shared date format')
 assert.doesNotMatch(admin, /w-10 h-10 rounded-lg bg-brand-100/, 'the stacked avatar card is gone')
 
-console.log('admin vacancies: single compact dashboard and page-history back buttons, payment boxes, one-row delete/undo, opt-in text review, duplicate preview, and consistent HQ / Area template labels — passed')
+console.log('admin vacancies: single compact dashboard and page-history back buttons, payment boxes, one-row delete/undo, opt-in text review, duplicate preview, and supported text/CSV imports — passed')

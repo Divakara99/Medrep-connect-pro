@@ -43,6 +43,7 @@ const MIGRATIONS = [
   { file: 'supabase/vacancy_posters.sql', what: 'Private vacancy poster bucket, admin uploads, entitled-user viewing, and posterPath projection' },
   { file: 'supabase/role_position_manual_entry.sql', what: 'Manual Role/Position entry persisted publicly while keeping the existing Field filter group' },
   { file: 'supabase/vacancy_retention_48_hours.sql', what: '48-hour restore window followed by scheduled permanent purge, with role-position-aware audit history' },
+  { file: 'supabase/vacancy_hiring_contacts.sql', what: 'Multiple named hiring contacts and subscriber/per-job-unlock private contact projection' },
 ]
 
 const root = fileURLToPath(new URL('..', import.meta.url))
