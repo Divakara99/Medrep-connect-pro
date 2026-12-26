@@ -11,12 +11,14 @@ npm run typecheck
 npm run web
 ```
 
-For native Android modules (Play billing, AdMob, Razorpay, document/image selection and the staff portal), generate the native project and build a development app:
+For local development, generate the native project and run it with Metro:
 
 ```sh
 npx expo prebuild --platform android
 npx expo run:android
 ```
+
+The installable CI APK is built from the Gradle `release` variant so Metro bundles `index.android.bundle` into the APK. It is signed with the generated debug key for sideload testing; it is not a Play Store-signed release.
 
 Use a custom development build or Play-installed app for native billing and ad testing; Expo Go does not include these native SDKs. `android/` is generated from the Expo config and is intentionally ignored by Git.
 
@@ -33,4 +35,4 @@ Parity is still incomplete: the native administrator console does not yet cover 
 
 ## Remaining parity work
 
-This is an active migration, not a completed feature-for-feature replacement. The candidate app shell and several important flows are now ported, but the full admin/vacancy-team consoles still use the website portal; the AI/refund-guidance conversation, notification preferences and native push delivery, full multi-entry profile editor, bulk vacancy/import/download tools, and additional legal/help pages need complete native parity. Review these before treating the Expo app as the only production client. Google Play signed release publishing also needs a CI signing path for the Expo-generated Gradle project; the existing Capacitor workflow is being retired from automatic builds.
+This is an active migration, not a completed feature-for-feature replacement. The native admin and vacancy-team screens cover an initial subset only; the AI/refund-guidance conversation, notification preferences and native push delivery, full multi-entry profile editor, bulk vacancy/import/download tools, and additional legal/help pages still need complete native parity. Review these before treating the Expo app as the only production client. Google Play publishing still needs a production signing configuration; the CI APK is debug-key signed for installation/testing. The existing Capacitor workflow is manual-only.
