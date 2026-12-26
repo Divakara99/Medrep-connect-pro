@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 jobs:
-  android-debug:
-    name: Expo Android debug build
+  android-sideload:
+    name: Expo Android sideload APK
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -41,7 +41,10 @@ jobs:
         run: npm run typecheck
       - name: Generate Android project
         working-directory: expo-app
-        run: npx expo prebuild --platform android --no-install
+        run: |
+          npx expo prebuild --platform android --no-install
+          grep -Fq -- '-keep class * extends androidx.room.RoomDatabase { <init>(); }' android/app/proguard-rules.pro
+          grep -Fq -- '-keep class * extends androidx.work.InputMerger { <init>(); }' android/app/proguard-rules.pro
       - name: Assemble self-contained Android APK
         working-directory: expo-app/android
         run: |
