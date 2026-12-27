@@ -1,11 +1,83 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from 'react-native'
 import { useIAP, type Purchase } from 'react-native-iap'
+import RazorpayCheckout from 'react-native-razorpay'
 import { supabase } from './supabase'
 
 type Plan = { id: string; title: string; play_product_id?: string }
+type CheckoutProps = { plan: Plan; userId: string; onActivated: () => void }
+const ANDROID_BILLING_CHANNEL = process.env.EXPO_PUBLIC_ANDROID_BILLING_CHANNEL ?? 'razorpay'
 
-export default function PlanCheckout({ plan, userId, onActivated }: { plan: Plan; userId: string; onActivated: () => void }) {
+export default function PlanCheckout(props: CheckoutProps) {
+  // CI-generated/sideload builds are not installed or signed through Play and
+  // cannot launch Play Billing. They use the same server-priced Razorpay order
+  // and signature-verification APIs already used by this app for job unlocks.
+  // A Play-distributed build must explicitly set the channel to google_play.
+  return ANDROID_BILLING_CHANNEL === 'google_play'
+    ? <GooglePlayPlanCheckout {...props} />
+    : <RazorpayPlanCheckout {...props} />
+}
+
+function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
+  const [busy, setBusy] = useState(false)
+
+  async function buy() {
+    if (Platform.OS !== 'android') {
+      Alert.alert('Android checkout only', 'Pass purchases are available from the Android app.')
+      return
+    }
+    setBusy(true)
+    try {
+      const [{ data: order, error: orderError }, { data: auth }] = await Promise.all([
+        supabase.functions.invoke('create-razorpay-order', { body: { planId: plan.id } }),
+        supabase.auth.getUser(),
+      ])
+      if (orderError || !order?.orderId || !order?.keyId || !order?.amount) {
+        throw new Error(order?.error || orderError?.message || 'Secure checkout could not be created. Nothing was charged.')
+      }
+      const userName = typeof auth.user?.user_metadata?.full_name === 'string'
+        ? auth.user.user_metadata.full_name
+        : typeof auth.user?.user_metadata?.name === 'string' ? auth.user.user_metadata.name : ''
+      const phone = typeof auth.user?.user_metadata?.phone === 'string' ? auth.user.user_metadata.phone : ''
+      const result = await RazorpayCheckout.open({
+        key: order.keyId,
+        amount: String(order.amount),
+        currency: order.currency || 'INR',
+        name: 'MedRep Connect Pro',
+        description: `${String(order.planTitle || plan.title).slice(0, 60)} · ${Number(order.planDays) || 0} days access`,
+        order_id: order.orderId,
+        prefill: { name: userName, email: auth.user?.email || '', contact: phone },
+        theme: { color: '#1D4ED8' },
+      })
+      const { data: verification, error: verifyError } = await supabase.functions.invoke('verify-razorpay-payment', {
+        body: {
+          orderId: result.razorpay_order_id,
+          paymentId: result.razorpay_payment_id,
+          signature: result.razorpay_signature,
+        },
+      })
+      if (verifyError || verification?.ok !== true || verification?.activated !== true) {
+        throw new Error(verification?.message || verifyError?.message || 'Payment verification is still pending. Do not pay again; refresh your pass status shortly.')
+      }
+      onActivated()
+      Alert.alert('Pass activated', `${plan.title} has been verified and activated for your account.`)
+    } catch (cause) {
+      const message = cause && typeof cause === 'object' && 'description' in cause && typeof cause.description === 'string'
+        ? cause.description
+        : cause instanceof Error ? cause.message : 'Payment was cancelled or could not be completed.'
+      if (!/cancel/i.test(message)) Alert.alert('Pass checkout', message)
+    } finally { setBusy(false) }
+  }
+
+  return <View style={{ gap: 6 }}>
+    <Text style={{ color: '#64748b', fontSize: 11 }}>Secure checkout · Razorpay</Text>
+    <Pressable disabled={busy} onPress={() => void buy()} style={{ alignSelf: 'flex-start', borderRadius: 11, backgroundColor: '#1D4ED8', paddingHorizontal: 15, paddingVertical: 11, opacity: busy ? 0.6 : 1 }}>
+      {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 13 }}>Buy pass securely</Text>}
+    </Pressable>
+  </View>
+}
+
+function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
   const [busy, setBusy] = useState(false)
   const [productsLoading, setProductsLoading] = useState(false)
   const [storeError, setStoreError] = useState('')
@@ -48,7 +120,13 @@ export default function PlanCheckout({ plan, userId, onActivated }: { plan: Plan
     onPurchaseSuccess: (purchase) => { void verifyPurchase(purchase) },
     onPurchaseError: (error) => {
       setBusy(false)
-      if (error.code !== 'user-cancelled') Alert.alert('Google Play', error.message || 'The purchase could not be started.')
+      if (error.code !== 'user-cancelled') {
+        const storeMessage = /billing unavailable|not configured|not available/i.test(error.message)
+          ? 'Google Play cannot bill this installation yet. Install the app from its opted-in Play testing track and verify the product is active in Play Console.'
+          : error.message || 'The purchase could not be started.'
+        setStoreError(storeMessage)
+        Alert.alert('Google Play billing unavailable', storeMessage)
+      }
     },
   })
 
@@ -73,7 +151,7 @@ export default function PlanCheckout({ plan, userId, onActivated }: { plan: Plan
   const product = products.find((item) => item.id === plan.play_product_id)
   useEffect(() => {
     if (product?.displayPrice) setStorePrice(product.displayPrice)
-    else if (connected && !productsLoading && plan.play_product_id) setStoreError('This Google Play product is not available to this app account or country. Try again later.')
+    else if (connected && !productsLoading && plan.play_product_id) setStoreError('Google Play does not offer this product to this app installation/account. Confirm the app is installed from its opted-in Play testing track and that the product is active in Play Console.')
   }, [connected, plan.play_product_id, product, productsLoading])
 
   async function buy() {
@@ -115,7 +193,7 @@ export default function PlanCheckout({ plan, userId, onActivated }: { plan: Plan
     {productsLoading ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><ActivityIndicator size="small" color="#1748dc"/><Text style={{ color: '#64748b', fontSize: 11 }}>Loading Google Play price…</Text></View> : null}
     {storeError ? <View style={{ width: '100%', gap: 4 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 11 }}>{storeError}</Text><Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 11 }}>Retry Google Play product fetch</Text></Pressable></View> : null}
     {!connected && Platform.OS === 'android' ? <Text style={{ width: '100%', color: '#64748b', fontSize: 11 }}>Connecting to Google Play…</Text> : null}
-    <Pressable disabled={busy || productsLoading} onPress={() => void buy()} style={{ borderRadius: 11, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 13, paddingVertical: 9, opacity: busy || productsLoading ? 0.55 : 1 }}>
+    <Pressable disabled={busy || productsLoading || Boolean(storeError) || !product} onPress={() => void buy()} style={{ borderRadius: 11, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 13, paddingVertical: 9, opacity: busy || productsLoading || Boolean(storeError) || !product ? 0.55 : 1 }}>
       <Text style={{ color: '#1748dc', fontWeight: '800', fontSize: 12 }}>{busy ? 'Verifying…' : `Choose pass${storePrice ? ` · ${storePrice}` : ''}`}</Text>
     </Pressable>
     <Pressable accessibilityLabel="Restore Google Play purchases" disabled={busy} onPress={() => void restore()} style={{ padding: 8 }}>

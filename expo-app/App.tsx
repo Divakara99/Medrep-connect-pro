@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons'
 import type { Session } from '@supabase/supabase-js'
 import { formatMobile, isContactUnlocked, loadVacancies, supabase, whatsappNumber, type Vacancy } from './src/supabase'
 import PlanCheckout from './src/PlanCheckout'
+import AccountHub from './src/AccountHub.native'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import * as Crypto from 'expo-crypto'
@@ -18,8 +19,8 @@ import { NativeContentAds, watchRewardedUnlock } from './src/NativeAds'
 import { purchaseSingleJobUnlock } from './src/JobUnlock'
 import StaffPortal from './StaffPortal'
 
-type TabKey = 'home' | 'priority' | 'applications' | 'support' | 'account' | 'plans'
-type AccountPanel = 'main' | 'notifications'
+type TabKey = 'home' | 'priority' | 'applications' | 'account'
+type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans'
 type NativeApplication = { id: string; jobTitle: string; company?: string; manager?: string; channel?: string; to?: string; sentAt?: number; resumeFileName?: string }
 type NativeRequest = { id: string; kind: string; subject: string; message?: string; details?: Record<string, unknown>; status: string; admin_reply?: string | null; created_at: string }
 type ResumeRecord = { id: string; file_name: string; mime_type: string; size_bytes: number; storage_path: string; uploaded_at: string; expires_at: string }
@@ -40,9 +41,7 @@ const TABS: { id: TabKey; label: string; icon: keyof typeof Ionicons.glyphMap }[
   { id: 'home', label: 'Home', icon: 'home-outline' },
   { id: 'priority', label: 'Priority', icon: 'star-outline' },
   { id: 'applications', label: 'Applied', icon: 'document-text-outline' },
-  { id: 'support', label: 'Support', icon: 'help-circle-outline' },
   { id: 'account', label: 'Account', icon: 'person-circle-outline' },
-  { id: 'plans', label: 'Passes', icon: 'ticket-outline' },
 ]
 const JOB_CATEGORY_FILTERS = [
   { label: 'All', categories: [] as string[], terms: [] as string[] },
@@ -519,9 +518,10 @@ export default function App() {
     try {
       if (accountPanel === 'notifications') await openNotifications()
       else if (tab === 'applications') await openApplications()
-      else if (tab === 'support') await openRequests()
-      else if (tab === 'account') await Promise.all([loadProfile(), loadResumes()])
-      else if (tab === 'plans') await Promise.all([loadPlans(), loadEntitlement()])
+      else if (accountPanel === 'support') await openRequests()
+      else if (accountPanel === 'plans') await Promise.all([loadPlans(), loadEntitlement()])
+      else if (accountPanel === 'profile') await Promise.all([loadProfile(), loadResumes()])
+      else if (tab === 'account') { await Promise.all([loadProfile(), loadResumes(), loadPlans(), loadEntitlement()]) }
       else await refreshJobs()
     } finally { setRefreshing(false) }
   }
@@ -571,7 +571,7 @@ export default function App() {
       !educationComplete && 'education (degree · institution · year)',
       (profile.bio?.trim().length ?? 0) < 20 && 'a profile summary of at least 20 characters',
     ].filter(Boolean)
-    if (missing.length) { setTab('account'); Alert.alert('Complete your profile', `Add ${missing.join(', ')} before applying.`); return }
+    if (missing.length) { setTab('account'); setAccountPanel('profile'); Alert.alert('Complete your profile', `Add ${missing.join(', ')} before applying.`); return }
     const subject = `Application for ${job.title} at ${job.company || 'the advertised company'} – ${profile.full_name}`
     const latestResume = resumes[0]
     let resumeLink = ''
@@ -641,14 +641,15 @@ export default function App() {
         {accountPanel === 'notifications' && <NotificationsScreen rows={notifications} loading={panelBusy} onRefresh={() => void openNotifications()} />}
         {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, jobsLoading, jobsError, refreshing, search, setSearch, jobFilters, setJobFilters, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
         {accountPanel === 'main' && tab === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} />}
-        {accountPanel === 'main' && tab === 'support' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
-        {accountPanel === 'main' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
-        {accountPanel === 'main' && tab === 'plans' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
+        {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} onProfile={() => setAccountPanel('profile')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onSignOut={() => { void supabase.auth.signOut() }} />}
+        {accountPanel === 'profile' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
+        {accountPanel === 'support' && tab === 'account' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
+        {accountPanel === 'plans' && tab === 'account' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
       </View>
       <NativeContentAds enabled={accountPanel === 'main' && ['home','priority','account'].includes(tab)} />
-      <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id); if (item.id === 'applications') void openApplications(); if (item.id === 'support') void openRequests() }} style={s.tabItem}><Ionicons name={item.icon} size={20} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
+      <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id); if (item.id === 'applications') void openApplications() }} style={s.tabItem}><Ionicons name={item.icon} size={20} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
     </SafeAreaView>
-    <JobSheet job={selectedJob} onClose={() => setSelectedJob(null)} onApply={startApplication} onWatchAd={watchCompanyAd} adBusy={Boolean(selectedJob && rewardBusyJobId === selectedJob.id)} onViewPlans={() => { setSelectedJob(null); setAccountPanel('main'); setTab('plans') }} onUnlockSingle={buySingleJobAccess} singleUnlockBusy={Boolean(selectedJob && singleUnlockBusyId === selectedJob.id)} />
+    <JobSheet job={selectedJob} onClose={() => setSelectedJob(null)} onApply={startApplication} onWatchAd={watchCompanyAd} adBusy={Boolean(selectedJob && rewardBusyJobId === selectedJob.id)} onViewPlans={() => { setSelectedJob(null); setTab('account'); setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onUnlockSingle={buySingleJobAccess} singleUnlockBusy={Boolean(selectedJob && singleUnlockBusyId === selectedJob.id)} />
     <SuggestionSheet open={suggestOpen} data={suggest} setData={setSuggest} busy={suggestBusy} onClose={() => setSuggestOpen(false)} onSubmit={submitSuggestion} />
   </SafeAreaProvider>
 }
@@ -717,12 +718,13 @@ function JobsScreen(props: {
     {props.jobsError ? <View style={s.errorCard}><Ionicons name="cloud-offline-outline" size={24} color={C.red} /><Text style={s.errorTitle}>Couldn’t load vacancies</Text><Text style={s.muted}>{props.jobsError}</Text><PrimaryButton title="Try again" onPress={props.refreshJobs} /></View> : null}
     {!props.jobsLoading && !props.jobsError && props.visibleJobs.length === 0 ? <View style={s.empty}><View style={s.emptyIcon}><Ionicons name="briefcase-outline" size={26} color={C.brand} /></View><Text style={s.emptyTitle}>No matching vacancies yet</Text><Text style={s.muted}>Try changing filters or refresh the live feed.</Text><Pressable onPress={props.refreshJobs} style={s.textLink}><Text style={s.linkText}>Refresh vacancies</Text></Pressable></View> : null}
     <FlatList style={{ flex: 1, minHeight: 0 }} data={props.visibleJobs} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} refreshControl={<RefreshControl refreshing={props.refreshing} onRefresh={() => { props.setRefreshing(true); props.refreshJobs() }} tintColor={C.brand} />} renderItem={({ item }) => <JobCard job={item} onPress={() => props.onSelect(item)} />} />
-    <JobFiltersSheet visible={filtersOpen} value={draftFilters} onChange={setDraftFilters} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onReset={resetFilters} />
+    <JobFiltersSheet visible={filtersOpen} jobs={props.jobs} value={draftFilters} onChange={setDraftFilters} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onReset={resetFilters} />
   </View>
 }
 
-function JobFiltersSheet({ visible, value, onChange, onClose, onApply, onReset }: { visible: boolean; value: JobFilterSelection; onChange: React.Dispatch<React.SetStateAction<JobFilterSelection>>; onClose: () => void; onApply: () => void; onReset: () => void }) {
+function JobFiltersSheet({ visible, jobs, value, onChange, onClose, onApply, onReset }: { visible: boolean; jobs: Vacancy[]; value: JobFilterSelection; onChange: React.Dispatch<React.SetStateAction<JobFilterSelection>>; onClose: () => void; onApply: () => void; onReset: () => void }) {
   const insets = useSafeAreaInsets()
+  const hqOptions = [...new Set(jobs.map((job) => job.hq?.trim()).filter((hq): hq is string => Boolean(hq)))].sort((a, b) => a.localeCompare(b))
   const update = <K extends keyof JobFilterSelection>(key: K, next: JobFilterSelection[K]) => onChange((current) => ({ ...current, [key]: next }))
   const experienceOptions: JobFilterSelection['experienceLevel'][] = ['Any', 'Fresher', 'Experienced']
   const jobTypes: JobFilterSelection['jobType'][] = ['Any', 'Full-time', 'Part-time', 'Contract', 'Internship']
@@ -734,7 +736,7 @@ function JobFiltersSheet({ visible, value, onChange, onClose, onApply, onReset }
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 15, paddingBottom: 12 }}>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Category</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={value.category === item.label} onPress={() => update('category', item.label)}/>)}</View></View>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Location</Text><TextInput value={value.location} onChangeText={(text) => update('location', text)} placeholder="Any city" placeholderTextColor="#94a3b8" style={s.input}/></View>
-          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>HQ / Headquarter</Text><TextInput value={value.hq} onChangeText={(text) => update('hq', text)} placeholder="Any HQ" placeholderTextColor="#94a3b8" style={s.input}/></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>HQ / Headquarter</Text>{hqOptions.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><FilterChip label="Any HQ" active={!value.hq} onPress={() => update('hq', '')}/>{hqOptions.map((hq) => <FilterChip key={hq} label={hq} active={value.hq === hq} onPress={() => update('hq', hq)}/>)}</View> : <Text style={s.muted}>HQ filters will appear when active listings include HQ details.</Text>}</View>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Experience level</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{experienceOptions.map((item) => <FilterChip key={item} label={item} active={value.experienceLevel === item} onPress={() => update('experienceLevel', item)}/>)}</View></View>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Job type</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{jobTypes.map((item) => <FilterChip key={item} label={item} active={value.jobType === item} onPress={() => update('jobType', item)}/>)}</View></View>
         </ScrollView>
@@ -756,7 +758,7 @@ function JobCard({ job, onPress }: { job: Vacancy; onPress: () => void }) {
   const companyVisible = Boolean(job.company)
   return <Pressable onPress={onPress} style={({ pressed }) => [s.jobCard, pressed && { transform: [{ scale: 0.995 }], opacity: 0.96 }]}>
     <View style={s.jobTop}><View style={s.companyMark}><Text style={s.companyMarkText}>{companyVisible ? job.company.slice(0, 1).toUpperCase() : <Ionicons name="lock-closed" size={15} color={C.brand} />}</Text></View><View style={{ flex: 1 }}><Text style={s.jobTitle} numberOfLines={2}>{job.title}</Text><Text style={s.companyText} numberOfLines={1}>{companyVisible ? job.company : 'Company confidential'}</Text><Text style={s.postedDate}>Posted {formatPostedDate(job.postedAt)}</Text></View>{job.pinned ? <View style={s.priorityBadge}><Ionicons name="star" size={12} color="#a76800" /><Text style={s.priorityText}>PRIORITY</Text></View> : null}</View>
-    <View style={s.chipRow}><Tag icon="briefcase-outline" label={job.rolePosition || job.category} /><Tag icon="location-outline" label={job.location} />{job.experience ? <Tag icon="time-outline" label={job.experience} /> : null}</View>
+    <View style={s.chipRow}><Tag icon="briefcase-outline" label={job.rolePosition || job.category} /><Tag icon="location-outline" label={job.location} /><Tag icon="business-outline" label={`HQ ${job.hq?.trim() || 'Not specified'}`} />{job.experience ? <Tag icon="time-outline" label={job.experience} /> : null}</View>
     <View style={s.jobBottom}><View><Text style={s.caption}>SALARY</Text><Text style={s.jobSalary}>{job.salary || 'As per company standards'}</Text></View><View style={s.viewButton}><Text style={s.viewButtonText}>View details</Text><Ionicons name="arrow-forward" size={14} color={C.brand} /></View></View>
   </Pressable>
 }
@@ -890,7 +892,7 @@ function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<Rea
     <View style={s.profileSection}>
       <Text style={s.cardTitle}>Account deletion</Text>
       <Text style={s.muted}>{deleteRequestStatus === 'pending' ? 'Your account deletion request is pending administrator review.' : deleteRequestStatus === 'rejected' ? 'Your latest account deletion request was rejected. You may submit a new request.' : 'Request permanent removal of your account. An administrator will review it before any deletion occurs.'}</Text>
-      {deleteRequestStatus !== 'pending' ? <><Field label="Reason for deletion" value={deleteRequestReason} onChangeText={setDeleteRequestReason} placeholder="Tell us why you want to delete your account"/><PrimaryButton title={deleteRequestBusy ? 'Submitting…' : 'Request account deletion'} onPress={submitDeletionRequest} disabled={deleteRequestBusy}/></> : null}
+      {deleteRequestStatus !== 'pending' ? <><Field label="Reason for deletion" value={deleteRequestReason} onChangeText={setDeleteRequestReason} placeholder="Tell us why you want to delete your account"/><Pressable accessibilityRole="button" accessibilityLabel="Request account deletion" disabled={deleteRequestBusy} onPress={submitDeletionRequest} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: '#fecaca', backgroundColor: '#fff7f7', opacity: deleteRequestBusy ? 0.6 : 1 }}><Ionicons name="trash-outline" size={14} color={C.red}/><Text style={{ color: C.red, fontSize: 11, fontWeight: '800' }}>{deleteRequestBusy ? 'Submitting…' : 'Request deletion'}</Text></Pressable></> : null}
     </View>
     <Pressable onPress={props.onSignOut} style={s.signOut}><Ionicons name="log-out-outline" size={18} color={C.red}/><Text style={s.signOutText}>Sign out</Text></Pressable>
   </ScrollView>

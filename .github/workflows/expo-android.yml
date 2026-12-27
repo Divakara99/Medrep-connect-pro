@@ -19,6 +19,8 @@ jobs:
   android-sideload:
     name: Expo Android sideload APK
     runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_ANDROID_BILLING_CHANNEL: razorpay
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
