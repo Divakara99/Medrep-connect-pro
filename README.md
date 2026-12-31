@@ -21,8 +21,10 @@ India's first pharma-job network — **MR vacancies pinned first**, then multi-i
 ## User app
 - **Home** — search, filters, hero, MR-first feed, live stats.
 - **Priority** — pinned jobs + horizontally scrollable category filters.
-- **Plans** — every tier (5/10/15/30/90/180/365 days) stays selectable. Prices and durations come from the server catalog (`public.billing_plans`); Razorpay Checkout is the only payment path and shows whichever methods the merchant account has enabled. Legacy manual UPI requests remain reviewable by an admin.
+- **Plans** — active 1/10/15/30-day passes are selectable. The 3-, 6-, and 12-month offers are retired for new purchases; previous payments and active access remain intact. Prices and durations come from the server catalog (`public.billing_plans`); Razorpay Checkout is the only payment path and shows whichever methods the merchant account has enabled. Legacy manual UPI requests remain reviewable by an admin.
 - **Account → Profile details** — private resume upload (PDF/DOC/DOCX, ≤ 2 MB). Files go to a private Supabase Storage bucket, are readable only by their owner, and are deleted after 30 days. Uploading never navigates away from the screen.
+- **Account → Saved jobs** — account-synced bookmarked vacancies, with quick detail access and remove controls.
+- **Account → My posted vacancies** — the signed-in poster can edit or remove only their own published vacancies.
 - **Account → My applications** — the user's application history (email and WhatsApp), listed under Account.
 - **Account** — fixed tagline **Job Seeker**; full profile editor (personal · education · experience).
 - **Job detail** — role, **city**, HQ, division, salary, experience, posted date and the point-wise description are visible to every signed-in user and are never blurred. Exactly five fields are sent only to active subscribers — company name, manager name, manager email, primary contact number and the optional (+) manager alternate number; free users see blurred placeholders instead of values. Apply is locked for free users.
@@ -37,7 +39,7 @@ India's first pharma-job network — **MR vacancies pinned first**, then multi-i
 | Apply blocked — "Subscribe to apply" | Apply + confirmation sheet enabled |
 
 ## Admin panel (full access)
-Horizontally scrollable tabs: **Vacancies · Announcements · Plans · Payments · Applications · Requests · Vacancy team · Users · Security · Profile**
+Horizontally scrollable tabs: **Vacancies · Announcements · Plans · Payments · Applications · Requests · Users · Security · Profile**
 - **Vacancies** — add / edit / delete / pin priority (MR, ABM, multi-industry).
 - **Plans** — edit titles, taglines, popularity, **checkout prices and validity**; every change is written to `public.billing_plans` by `save_billing_plan()`, which the database only accepts from an MFA-verified administrator. Existing orders keep the price they were created with.
 - **Vacancies** — the description field is marked PUBLIC, previews its (+) bullets as you type, and refuses phone numbers and email addresses (mirrored by a database trigger).

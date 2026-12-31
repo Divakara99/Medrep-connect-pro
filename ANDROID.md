@@ -38,7 +38,7 @@ and web-push UI.
 
 ### Password rule (also fixed in this branch)
 
-Every account — job seeker, admin, vacancy team, on **every** page including
+Every account — job seeker and admin, on **every** page including
 a staff reset that lands on the job-seeker page — needs **6+ characters, no
 maximum**. The reset page resolves the rule from the resetting account's real
 role. ⚠ In **Supabase → Authentication → Settings**, set **Minimum password
@@ -93,7 +93,6 @@ Run each file once, top to bottom (all are safe to re-run):
 supabase link --project-ref lmhmbrusjizncumrufsx   # once
 supabase functions deploy admob-reward-verification   --project-ref lmhmbrusjizncumrufsx  # JWT check OFF (set in supabase/config.toml)
 supabase functions deploy verify-google-play-purchase --project-ref lmhmbrusjizncumrufsx  # JWT check ON
-supabase functions deploy admin-manage-employees      --project-ref lmhmbrusjizncumrufsx  # redeploy: team-password minimum is now 6
 supabase functions deploy create-job-unlock-order      --project-ref lmhmbrusjizncumrufsx  # ₹5 job unlock: prices the order at 500 paise
 supabase functions deploy verify-job-unlock            --project-ref lmhmbrusjizncumrufsx  # verifies signature + capture, stamps 1 hour
 ```
@@ -198,21 +197,24 @@ listed too, as a fallback.)
    JSON key. That JSON (whole file) becomes the
    `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` Supabase secret (§2c). Treat it like a
    password: never commit it.
-2. **Play Console → Monetise → Products → One-time products**: create one
-   product per plan, **Active**, price = the plan price (Google adds tax):
+2. **Play Console → Monetise → Products → One-time products**: keep the
+   1-, 10-, 15-, and 30-day products active. Retire the 90-, 180-, and 365-day
+   products so they are no longer offered for new purchases:
 
-   | Product ID | Plan | Price (₹, set in Console) |
-   |---|---|---|
-   | `medrep_pass_5d` | 5 Days Trial | 49 |
-   | `medrep_pass_10d` | 10 Days Basic | 99 |
-   | `medrep_pass_15d` | 15 Days Pro | 149 |
-   | `medrep_pass_30d` | 30 Days Standard | 249 |
-   | `medrep_pass_90d` | 3 Months Premium | 599 |
-   | `medrep_pass_180d` | 6 Months Elite | 999 |
-   | `medrep_pass_365d` | 1 Year Ultimate | 1799 |
+   | Product ID | Plan | Price (₹, set in Console) | Status |
+   |---|---|---:|---|
+   | `medrep_pass_5d` | 1 Day Trial | 19 | Active |
+   | `medrep_pass_10d` | 10 Days Basic | 99 | Active |
+   | `medrep_pass_15d` | 15 Days Pro | 149 | Active |
+   | `medrep_pass_30d` | 30 Days Standard | 249 | Active |
+   | `medrep_pass_90d` | 3 Months Premium | 599 | Retired |
+   | `medrep_pass_180d` | 6 Months Elite | 999 | Retired |
+   | `medrep_pass_365d` | 1 Year Ultimate | 1799 | Retired |
 
-   Prices must match `public.billing_plans.amount_paise` — the server
-   activates the plan mapped by `play_product_id` and extends
+   Retired product IDs remain mapped for historical purchase verification; do
+   not delete them or reactivate them. Active prices must match
+   `public.billing_plans.amount_paise` — the server activates the plan mapped by
+   `play_product_id` and extends
    `user_accounts.subscribed_until` exactly like a Razorpay capture
    (renewals stack on the current expiry).
 3. Verification flow (already coded): Play charges → app sends the token to

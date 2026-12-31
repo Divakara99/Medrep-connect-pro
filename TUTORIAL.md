@@ -156,6 +156,6 @@ order — they are also what the viewer sees under the player.
 - The founder's introduction is always the first thing in the video and the first
   written step.
 - The tour appears on the **sign-in page only** — never on payment, admin or
-  vacancy-team screens.
+  administrator screens.
 - A recording must be added to `videos.json`, not hard-coded, so fixing or
   re-shooting a video never needs a Play release.

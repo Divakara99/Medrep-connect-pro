@@ -21,7 +21,6 @@ DECLARE
 BEGIN
   actor_role_value := CASE
     WHEN public.is_app_admin() THEN 'admin'
-    WHEN public.is_vacancy_editor() THEN 'vacancy_editor'
     ELSE 'system'
   END;
 
@@ -122,7 +121,7 @@ DECLARE
   current_row public.vacancies%ROWTYPE;
   restored jsonb;
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_app_admin() OR public.is_vacancy_editor()) THEN
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
     RAISE EXCEPTION 'Only an administrator can restore a deleted vacancy.' USING ERRCODE = '42501';
   END IF;
   IF coalesce(btrim(p_id), '') = '' THEN

@@ -3,7 +3,11 @@ import { Button, Card, Badge } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { ProfileEditor, type ProfileEditorHandle } from '../components/ProfileEditor'
 import { MyRequests } from '../components/MyRequests'
+import { MyPostedVacancies } from '../components/MyPostedVacancies'
 import { ApplicationsScreen } from './ApplicationsScreen'
+import { SavedJobsScreen } from './SavedJobsScreen'
+import type { Job } from '../data/jobs'
+import type { ApplicationRecord } from '../data/apply'
 import { AboutPage } from './AboutPage'
 import { HelpPage } from './HelpPage'
 import { isSubscribed, type User } from '../data/auth'
@@ -23,6 +27,12 @@ export function AccountScreen({
   onResumeChange,
   onBrowseJobs,
   onViewPasses,
+  onOpenApplication,
+  onVacanciesChanged,
+  jobs,
+  savedJobIds,
+  onToggleSavedJob,
+  onOpenJob,
 }: {
   user: User
   onLogout: () => void
@@ -30,8 +40,14 @@ export function AccountScreen({
   onProfileSaved: (profile: Profile) => void
   onResumeChange: (resume: ResumeRecord | null) => void
   onBrowseJobs: () => void
+  onOpenApplication: (application: ApplicationRecord) => void
   /** Passes live one tap away, quietly — the account page is not a shop window. */
   onViewPasses: () => void
+  onVacanciesChanged: () => void
+  jobs: Job[]
+  savedJobIds: ReadonlySet<string>
+  onToggleSavedJob: (job: Job) => void
+  onOpenJob: (job: Job) => void
 }) {
   const unlocked = isSubscribed(user)
   const editorRef = useRef<ProfileEditorHandle>(null)
@@ -49,6 +65,8 @@ export function AccountScreen({
   // "My applications" opens as its own page over this one, so the phone's back
   // button (and its Back button) return here.
   const [applicationsOpen, setApplicationsOpen] = useState(false)
+  const [postedVacanciesOpen, setPostedVacanciesOpen] = useState(false)
+  const [savedJobsOpen, setSavedJobsOpen] = useState(false)
   // Long text gets a page of its own; the card stays a summary.
   const [infoPage, setInfoPage] = useState<'about' | 'help' | null>(null)
   /**
@@ -182,12 +200,15 @@ export function AccountScreen({
 
   if (infoPage === 'about') return <AboutPage onClose={() => setInfoPage(null)} />
   if (infoPage === 'help') return <HelpPage onClose={() => setInfoPage(null)} />
+  if (postedVacanciesOpen) return <MyPostedVacancies onClose={() => setPostedVacanciesOpen(false)} onChanged={onVacanciesChanged} />
+  if (savedJobsOpen) return <SavedJobsScreen user={user} jobs={jobs} savedJobIds={savedJobIds} onToggleSaved={onToggleSavedJob} onOpenJob={onOpenJob} onClose={() => setSavedJobsOpen(false)} />
 
   if (applicationsOpen) {
     return (
       <ApplicationsScreen
         onClose={() => setApplicationsOpen(false)}
         onBrowseJobs={() => { setApplicationsOpen(false); onBrowseJobs() }}
+        onOpenJob={(application) => { setApplicationsOpen(false); onOpenApplication(application) }}
       />
     )
   }
@@ -266,6 +287,22 @@ export function AccountScreen({
         }}
         onResumeChange={onResumeChange}
       />
+
+      <Card className="p-4 flex items-center justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-slate-900">Saved jobs</div>
+          <div className="text-xs text-slate-600">Return to vacancies you bookmarked.</div>
+        </div>
+        <Button variant="secondary" className="shrink-0" onClick={() => setSavedJobsOpen(true)}>View saved jobs</Button>
+      </Card>
+
+      <Card className="p-4 flex items-center justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-slate-900">My posted vacancies</div>
+          <div className="text-xs text-slate-600">View and manage vacancies posted from your account.</div>
+        </div>
+        <Button variant="secondary" className="shrink-0" onClick={() => setPostedVacanciesOpen(true)}>My vacancies</Button>
+      </Card>
 
       <Card className="p-4 flex items-center justify-between gap-3 flex-wrap">
         <div className="min-w-0">

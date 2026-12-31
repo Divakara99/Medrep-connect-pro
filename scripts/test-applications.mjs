@@ -124,6 +124,9 @@ try {
   const applySource = await readFile(new URL('../src/data/apply.ts', import.meta.url), 'utf8')
   const applyUi = await readFile(new URL('../src/components/JobDetail.tsx', import.meta.url), 'utf8')
   const appSource = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  const accountScreen = await readFile(new URL('../src/screens/AccountScreen.tsx', import.meta.url), 'utf8')
+  const applicationsScreen = await readFile(new URL('../src/screens/ApplicationsScreen.tsx', import.meta.url), 'utf8')
+  const expoApp = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
   assert.match(applySource, /preferredChannel\?: 'email' \| 'whatsapp'/, 'the selected channel is passed into the application opener')
   assert.match(applySource, /if \(channel === 'email' && !hasEmail\)/, 'email selection requires a valid manager email')
   assert.match(applySource, /mailto:\$\{to\}\?cc=/, 'mailto keeps the recipient email address intact')
@@ -135,6 +138,12 @@ try {
   assert.match(applyUi, /aria-label="Apply now — choose WhatsApp or email"/, 'job details expose an Apply now action')
   assert.match(applyUi, /Email · \{option\.name\}/, 'the apply sheet offers named email options')
   assert.match(appSource, /openApplication\(user, job, resume, channel, phone, email, contactName\)/, 'selecting a named contact opens its matching composer')
+  assert.match(applicationsScreen, /onClick=\{\(\) => onOpenJob\(application\)\}/, 'each application opens its associated job from the history list')
+  assert.match(accountScreen, /onOpenJob=\{\(application\) => \{ setApplicationsOpen\(false\); onOpenApplication\(application\) \}\}/, 'opening a job closes the applications page first')
+  assert.match(appSource, /application\.jobId[\s\S]*job\.id === application\.jobId/, 'web resolves application records to the original job id')
+  assert.match(appSource, /loadVisibleJobs\(\)/, 'web refreshes secure visible-job data when needed')
+  assert.match(expoApp, /jobId\?: string/, 'Expo application history retains the linked job id')
+  assert.match(expoApp, /accessibilityRole="button" accessibilityLabel=\{`View job details for \$\{row\.jobTitle\}`\} onPress=\{\(\)=>onOpenJob\(row\)\}/, 'Expo application rows are accessible buttons to the job details')
 
   console.log('applications: verified identity, owner-only history, admin review, and explicit WhatsApp/email routing passed')
 } finally {

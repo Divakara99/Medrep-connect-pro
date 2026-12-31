@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Badge, Button, Input, Label, Modal, Select, Textarea } from './ui'
+import { CATEGORY_FIELDS, isVacancyCategory, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, type VacancyCategory, type VacancyField } from '../data/vacancyCategories'
 import { addJob, CATEGORIES, descriptionPoints, getJobs, updateJob, type HiringContact, type Job } from '../data/jobs'
 import { cleanExtraFields, extraFieldProblem, EXTRA_FIELD_LIMIT, type ExtraField } from '../data/extraFields'
 import { findConfidentialContact, generateVacancyDescriptionDraft } from '../data/jobDescription'
-import { digitsOnly, hasNonPhoneCharacters, mobileNumberProblem, MOBILE_DIGITS, MOBILE_MAX_DIGITS, MAX_HQ_TEXT_LENGTH, isPharmaSalesCategory, normalizeIndianMobile, parseHeadquarters, requiredHeadquartersProblem, serializeHeadquarters } from '../data/vacancyRules'
-import { teamPostVacancy } from '../data/vacancyTeam'
+import { digitsOnly, hasNonPhoneCharacters, mobileNumberProblem, MOBILE_DIGITS, MOBILE_MAX_DIGITS, MAX_HQ_TEXT_LENGTH, normalizeIndianMobile, parseHeadquarters, serializeHeadquarters } from '../data/vacancyRules'
 import { extractExtraFields, normalizeVacancyEntryTableText, type VacancyExtraction } from '../data/vacancyExtraction'
 import { checkVacancyDuplicates, vacancyDuplicateApprovalKey, type VacancyDuplicateCheck, type VacancyDuplicateFields } from '../data/vacancyDuplicates'
 import { parseVacancyInput } from '../data/vacancyParse'
@@ -12,8 +12,7 @@ import { downloadTemplateInAndroid } from '../data/nativeDownloads'
 import { BulkVacancyUpload } from './BulkVacancyUpload'
 
 /**
- * The vacancy form, shared by the administrator (post, edit, pin) and the
- * vacancy team (post only). The database checks the same rules either way.
+ * The administrator vacancy form for posting, editing, and pinning.
  */
 
 /**
@@ -23,6 +22,10 @@ import { BulkVacancyUpload } from './BulkVacancyUpload'
 function expiryFromNow(days: number): string {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
 }
+
+const HIRING_DESIGNATIONS = ['Manager', 'ASM', 'RSM', 'ZSM', 'HR', 'Other']
+const RequiredMark = () => <span className="text-rose-700" aria-label="required"> *</span>
+function FieldWarning({ message }: { message?: string }) { return message ? <p role="alert" className="mt-1 text-xs font-bold text-red-700">⚠ {message}</p> : null }
 
 const EXTRACTED_FIELDS: { key: keyof VacancyExtraction; label: string }[] = [
   { key: 'title', label: 'Title' },
@@ -50,13 +53,12 @@ const EXTRACTED_FIELDS: { key: keyof VacancyExtraction; label: string }[] = [
  * else — the activity log of a deleted vacancy that has no body left to
  * restore. It never edits an existing vacancy: that is what `job` is for.
  */
-export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' }: {
+export function VacancyForm({ job, seed, open, onClose, onSaved }: {
   job: Job | null
   seed?: Partial<Job>
   open: boolean
   onClose: () => void
   onSaved: () => void
-  mode?: 'admin' | 'team'
 }) {
   // A saved vacancy wins over a seed; both are read-only starting values.
   const start = job ?? seed ?? null
@@ -85,9 +87,11 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     const savedEntries = parseHeadquarters(start?.hq)
     return savedEntries.length > 0 ? savedEntries : ['']
   })
-  const [hqError, setHqError] = useState<string | null>(null)
   const [division, setDivision] = useState(start?.division ?? '')
   const [category, setCategory] = useState<Exclude<Job['category'], 'All'>>((start?.category as Exclude<Job['category'], 'All'> | undefined) ?? 'MR')
+  const [entryCategory, setEntryCategory] = useState<VacancyCategory>(isVacancyCategory(String(start?.category ?? '')) ? String(start?.category) as VacancyCategory : VACANCY_CATEGORIES[0])
+  const [entryValues, setEntryValues] = useState<Record<string, unknown>>(() => ({ ...(start?.meta ?? {}) }))
+  const [entryOptionalOpen, setEntryOptionalOpen] = useState(false)
   const [manualRolePosition, setManualRolePosition] = useState(Boolean(start?.rolePosition))
   const [customRolePosition, setCustomRolePosition] = useState(start?.rolePosition ?? '')
   const [salary, setSalary] = useState(start?.salary ?? '')
@@ -98,6 +102,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   const [description, setDescription] = useState(start?.description ?? '')
   const [pinned, setPinned] = useState(start?.pinned ?? false)
   const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [sourceText, setSourceText] = useState('')
   const [uploadTab, setUploadTab] = useState<'text' | 'csv'>('text')
@@ -118,7 +123,33 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   } | null>(null)
   const [duplicatePrompt, setDuplicatePrompt] = useState<{ result: VacancyDuplicateCheck; approvalKey: string } | null>(null)
   const [approvedDuplicateReview, setApprovedDuplicateReview] = useState<string | null>(null)
-  const pharmaFields = isPharmaSalesCategory(category)
+  const designationSelection = HIRING_DESIGNATIONS.includes(managerDesignation) ? managerDesignation : managerDesignation ? 'Other' : ''
+  const entryConfig = CATEGORY_FIELDS[entryCategory]
+  const entryUniversalKeys = new Set([...UNIVERSAL_REQUIRED, ...UNIVERSAL_OPTIONAL].map((field) => field.key))
+  const entryOptionalFields = [...new Map(entryConfig.optional.map((field) => [field.key, field])).values()].filter((field) => !entryUniversalKeys.has(field.key))
+  const entryFieldValue = (key: string) => key === 'job_title' ? title : key === 'experience' ? experience : key === 'qualification' ? qualification : key === 'contact_name' ? manager : key === 'phone' ? contact : key === 'email' ? managerEmail : String(entryValues[key] ?? '')
+  const setEntryFieldValue = (key: string, value: string) => {
+    if (key === 'job_title') setTitle(value)
+    else if (key === 'experience') setExperience(value)
+    else if (key === 'qualification') setQualification(value)
+    else if (key === 'contact_name') setManager(value)
+    else if (key === 'phone') setContact(digitsOnly(value).slice(0, MOBILE_MAX_DIGITS))
+    else if (key === 'email') setManagerEmail(value)
+    else setEntryValues((current) => ({ ...current, [key]: value }))
+  }
+  const renderEntryField = (field: VacancyField, required: boolean) => {
+    const value = entryFieldValue(field.key)
+    const errorText = fieldErrors[field.key]
+    const controlClass = errorText ? '!border-red-500 !bg-red-50' : ''
+    return <div key={`${field.key}-${required}`} className={field.kind === 'textarea' ? 'sm:col-span-2' : ''}>
+      <Label>{field.label}{required ? <RequiredMark /> : null}</Label>
+      {field.kind === 'select' ? <Select className={controlClass} value={value} onChange={(event) => setEntryFieldValue(field.key, event.target.value)}><option value="">Select {field.label.toLowerCase()}</option>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</Select>
+        : field.kind === 'multi' ? <Select multiple className={controlClass} value={value.split(',').map((item) => item.trim()).filter(Boolean)} onChange={(event) => setEntryFieldValue(field.key, Array.from(event.target.selectedOptions, (option) => option.value).join(', '))}>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</Select>
+        : field.kind === 'textarea' ? <Textarea className={controlClass} value={value} onChange={(event) => setEntryFieldValue(field.key, event.target.value)} maxLength={2000} rows={4} placeholder={field.placeholder ?? field.label} />
+        : <Input className={controlClass} type={field.kind === 'email' ? 'email' : field.kind === 'tel' ? 'tel' : 'text'} value={value} onChange={(event) => setEntryFieldValue(field.key, event.target.value)} maxLength={240} placeholder={field.placeholder ?? field.label} />}
+      <FieldWarning message={errorText} />
+    </div>
+  }
 
   /**
    * Mobile fields accept digits only. A letter is refused as it is typed and
@@ -133,17 +164,14 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
 
   function updateHq(index: number, value: string) {
     setHqEntries((entries) => entries.map((entry, current) => current === index ? value : entry))
-    setHqError(null)
   }
 
   function addHq() {
     setHqEntries((entries) => [...entries, ''])
-    setHqError(null)
   }
 
   function removeHq(index: number) {
     setHqEntries((entries) => entries.filter((_, current) => current !== index))
-    setHqError(null)
   }
 
   function collectDraftFields(): VacancyDuplicateFields {
@@ -156,8 +184,8 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       managerEmail,
       hiringContacts: hiringContacts.filter((entry) => entry.name.trim() || entry.phone.trim()).map((entry) => ({ ...entry, name: entry.name.trim(), phone: normalizeIndianMobile(entry.phone), designation: entry.designation?.trim(), email: entry.email?.trim() })),
       location,
-      hq: pharmaFields ? serializeHeadquarters(hqEntries) : '',
-      division: pharmaFields ? division : '',
+      hq: serializeHeadquarters(hqEntries),
+      division,
       category,
       rolePosition: manualRolePosition ? customRolePosition.trim() : undefined,
       salary,
@@ -170,6 +198,19 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   }
 
   /** What this field holds right now, used to leave typed values alone. */
+  function collectCategoryDraftFields(): VacancyDuplicateFields & Pick<Job, 'meta'> {
+    const meta = Object.fromEntries([...entryConfig.required, ...entryConfig.optional].map((field) => [field.key, entryFieldValue(field.key).trim()]))
+    return {
+      ...collectDraftFields(), title: title.trim(), category: entryCategory,
+      company: String(meta.company_name ?? ''), location: String(meta.city ?? meta.base_location ?? meta.location ?? ''),
+      hq: String(meta.hq ?? meta.regional_hq ?? ''), division: String(meta.division ?? ''),
+      salary: String(meta.salary ?? ''), experience: experience.trim(), qualification: qualification.trim(),
+      ageLimit: String(meta.age_limit ?? ''), vacancyCount: String(meta.no_of_vacancies ?? ''),
+      description: String(meta.job_description ?? ''), manager: manager.trim(), contact: normalizeIndianMobile(contact),
+      managerEmail: String(meta.email ?? managerEmail).trim(), meta,
+    }
+  }
+
   function draftValue(key: keyof VacancyExtraction): string {
     switch (key) {
       case 'title': return title
@@ -233,7 +274,6 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
         if (!next[0].trim() && hqText) next[0] = hqText
         return next
       })
-      setHqError(null)
     }
     if (fields.division?.trim()) setDivision(fields.division.trim())
     if (fields.category) {
@@ -293,7 +333,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
       setExtractionQueue(usable)
       const extracted = usable[0]
       const found = EXTRACTED_FIELDS.filter(({ key }) => typeof extracted[key] === 'string' && String(extracted[key]).trim())
-      const extras = mode === 'team' ? [] : extractExtraFields(rawText)
+      const extras = extractExtraFields(rawText)
         .filter((extra) => !extraFields.some((current) => current.label.toLowerCase() === extra.label.toLowerCase()))
         .map((extra) => ({ ...extra, checked: true }))
       const picked: Partial<Record<keyof VacancyExtraction, boolean>> = {}
@@ -327,7 +367,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   }
 
   async function updateExistingDuplicate(id: string) {
-    if (mode !== 'admin' || !id) return
+    if (!id) return
     const existing = getJobs().find((item) => item.id === id)
     if (!existing) {
       setError('That existing vacancy is no longer in the admin list. Refresh and check the duplicate again.')
@@ -337,7 +377,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setSaving(true)
     setError(null)
     try {
-      const fields = collectDraftFields()
+      const fields = collectCategoryDraftFields()
       await updateJob(id, {
         ...fields,
         managerDesignation,
@@ -376,6 +416,9 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setHqEntries(savedHqEntries.length > 0 ? savedHqEntries : [''])
     setDivision(job?.division ?? '')
     setCategory(job?.category ?? 'MR')
+    setEntryCategory(isVacancyCategory(String(job?.category ?? '')) ? String(job?.category) as VacancyCategory : VACANCY_CATEGORIES[0])
+    setEntryValues({ ...(job?.meta ?? {}) })
+    setEntryOptionalOpen(false)
     setManualRolePosition(Boolean(job?.rolePosition))
     setCustomRolePosition(job?.rolePosition ?? '')
     setSalary(job?.salary ?? '')
@@ -389,7 +432,6 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setError(null)
     setContactError(null)
     setAltPhoneError(null)
-    setHqError(null)
     setSourceText('')
     setExtracting(false)
     setExtractStatus('')
@@ -406,37 +448,37 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
   }
 
   async function save() {
-    if (!title || !company || !location) {
-      setError('Title, company, and location are required.')
+    const requiredErrors: Record<string, string> = {}
+    for (const field of [...UNIVERSAL_REQUIRED, ...entryConfig.required]) {
+      const value = entryFieldValue(field.key).trim()
+      if (!value) requiredErrors[field.key] = `Enter ${field.label.toLowerCase()}.`
+      if (field.key === 'phone' && value && mobileNumberProblem(value)) requiredErrors.phone = 'Enter a valid phone number.'
+    }
+    for (const field of [...UNIVERSAL_OPTIONAL, ...entryOptionalFields]) {
+      const value = entryFieldValue(field.key).trim()
+      if (field.kind === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) requiredErrors[field.key] = 'Enter a valid email address.'
+    }
+    setFieldErrors(requiredErrors)
+    if (Object.keys(requiredErrors).length) {
+      setError('Please correct the highlighted vacancy fields.')
       return
     }
     if (manualRolePosition) {
-      const position = customRolePosition.trim()
-      if (position.length < 2 || position.length > 80) {
-        setError('Enter a Role/Position using 2 to 80 characters.')
-        return
-      }
-      const confidentialPosition = findConfidentialContact(position)
+      const confidentialPosition = findConfidentialContact(customRolePosition.trim())
       if (confidentialPosition) {
         setError('Role/Position cannot contain contact details.')
         return
       }
-    }
-    const hqProblem = requiredHeadquartersProblem(category, hqEntries)
-    setHqError(hqProblem)
-    if (hqProblem) {
-      setError(null)
-      return
     }
     // Each mobile number is checked on its own and reported inside its own box.
     const contactProblem = mobileNumberProblem(contact)
     const altPhoneProblem = mobileNumberProblem(managerAltPhone, { optional: true })
     setContactError(contactProblem)
     setAltPhoneError(altPhoneProblem)
-    const extraContactProblem = hiringContacts.find((entry) => (entry.name.trim() || entry.phone.trim()) && (!entry.name.trim() || mobileNumberProblem(entry.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(entry.phone)) || (entry.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email.trim()))))
+    const extraContactProblem = hiringContacts.find((entry) => (entry.name.trim() || entry.designation?.trim() || entry.phone.trim()) && (!entry.name.trim() || !entry.designation?.trim() || mobileNumberProblem(entry.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(entry.phone)) || (entry.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email.trim()))))
     if (contactProblem || altPhoneProblem || extraContactProblem) {
       // Inline mobile errors remain with their fields; incomplete named contacts get a form-level explanation.
-      if (extraContactProblem) setError('Each additional hiring contact needs a name and valid mobile number; optional emails must be valid.')
+      if (extraContactProblem) setError('Each added contact needs a name, hiring person type, and valid mobile number; entered emails must be valid.')
       else setError(null)
       return
     }
@@ -450,7 +492,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     setSaving(true)
     setError(null)
     try {
-      const fields = collectDraftFields()
+      const fields = collectCategoryDraftFields()
       const duplicateResult = await checkVacancyDuplicates(fields, job?.id)
       const approvalKey = vacancyDuplicateApprovalKey(fields, duplicateResult)
       if (approvalKey !== approvedDuplicateReview) {
@@ -462,11 +504,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
         managerDesignation,
         rolePosition: manualRolePosition ? customRolePosition.trim() : undefined,
       }
-      if (mode === 'team') {
-        // The team posts through the database function: no pinning, no editing.
-        const result = await teamPostVacancy(savedFields, sourceType, expiryDays)
-        if (!result.ok) throw new Error(result.error)
-      } else if (job) {
+      if (job) {
         await updateJob(job.id, {
           ...savedFields, pinned, sourceType,
           expiresAt: expiryFromNow(expiryDays),
@@ -490,6 +528,14 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
     <>
       <Modal open={open} onClose={onClose} title={job ? 'Edit vacancy' : 'Post vacancy'} wide={!job}>
       <div className="space-y-3">
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3">
+          <div><Label htmlFor="admin-vacancy-category">Category<RequiredMark /></Label><Select id="admin-vacancy-category" value={entryCategory} onChange={(event) => { const next = event.target.value; if (isVacancyCategory(next)) { setEntryCategory(next); setFieldErrors({}); setError(null) } }}>{VACANCY_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}</Select></div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{UNIVERSAL_REQUIRED.map((field) => renderEntryField(field, true))}{UNIVERSAL_OPTIONAL.map((field) => <div key={field.key} className="sm:col-span-2">{renderEntryField(field, false)}</div>)}{entryConfig.required.map((field) => renderEntryField(field, true))}</div>
+          <details open={entryOptionalOpen} onToggle={(event) => setEntryOptionalOpen(event.currentTarget.open)} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <summary className="cursor-pointer font-bold text-slate-800">Add More Details (Optional)</summary>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">{entryOptionalFields.map((field) => renderEntryField(field, false))}</div>
+          </details>
+        </section>
         {!job && (
           <section className="rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-indigo-50 p-3 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -522,7 +568,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
               </>
             )}
             {uploadTab === 'csv' && (
-              <BulkVacancyUpload mode={mode} onComplete={async () => { onSaved() }} />
+              <BulkVacancyUpload onComplete={async () => { onSaved() }} />
             )}
             {uploadTab !== 'csv' && (
               <Button type="button" className="w-full" variant="secondary" onClick={() => { void readSource() }} disabled={extracting}>
@@ -679,20 +725,41 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
             )}
           </section>
         )}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.8fr)]">
+        <div className="hidden grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,0.8fr)]">
           <div className="space-y-3">
         <div>
-          <Label>Title</Label>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Medical Representative" />
+          <Label>Title<RequiredMark /></Label>
+          <Input className={fieldErrors.title ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.title)} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Medical Representative" />
+          <FieldWarning message={fieldErrors.title} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <Label>Company</Label>
-            <Input value={company} onChange={(e) => setCompany(e.target.value)} />
+            <Label>Company<RequiredMark /></Label>
+            <Input className={fieldErrors.company ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.company)} value={company} onChange={(e) => setCompany(e.target.value)} />
+            <FieldWarning message={fieldErrors.company} />
+          </div>
+          <div className="sm:col-span-2 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label>HQ / Head office<RequiredMark /></Label>
+              <Button type="button" variant="secondary" onClick={addHq}>+ Add HQ</Button>
+            </div>
+            {hqEntries.map((entry, index) => <div key={index} className="flex items-center gap-2">
+              <Input className={fieldErrors.hq ? '!border-red-500 !bg-red-50' : ''} value={entry} onChange={(event) => updateHq(index, event.target.value)} placeholder={index === 0 ? 'Enter HQ' : `HQ ${index + 1}`} aria-label={`HQ entry ${index + 1}`} aria-required={index === 0} maxLength={MAX_HQ_TEXT_LENGTH} aria-invalid={Boolean(fieldErrors.hq)} />
+              {index > 0 && <Button type="button" variant="ghost" className="shrink-0 px-3" onClick={() => removeHq(index)} aria-label={`Remove HQ ${index + 1}`}>Remove</Button>}
+            </div>)}
+            <p className="text-xs text-slate-500">Add each HQ in its own box. At least one is required.</p>
+            <FieldWarning message={fieldErrors.hq} />
           </div>
           <div>
-            <Label>Role/Position</Label>
+            <Label>Division<RequiredMark /></Label>
+            <Input className={fieldErrors.division ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.division)} value={division} onChange={(e) => setDivision(e.target.value)} placeholder="e.g. Cardiology" />
+            <FieldWarning message={fieldErrors.division} />
+          </div>
+          <div>
+            <Label>Role/Position<RequiredMark /></Label>
             <Select
+              className={fieldErrors.role ? '!border-red-500 !bg-red-50' : ''}
+              aria-invalid={Boolean(fieldErrors.role)}
               value={manualRolePosition ? '__manual_role_position__' : category}
               onChange={(event) => {
                 if (event.target.value === '__manual_role_position__') {
@@ -705,15 +772,17 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
                 }
               }}
             >
-              {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+              {CATEGORIES.filter((c) => c !== 'All' && c !== 'Field').map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
-              <option value="__manual_role_position__">Other — enter manually</option>
+              <option value="__manual_role_position__">Other</option>
             </Select>
             {manualRolePosition && (
               <div className="mt-2">
                 <Label>Enter Role/Position</Label>
                 <Input
+                  className={fieldErrors.role ? '!border-red-500 !bg-red-50' : ''}
+                  aria-invalid={Boolean(fieldErrors.role)}
                   value={customRolePosition}
                   onChange={(event) => setCustomRolePosition(event.target.value)}
                   maxLength={80}
@@ -721,19 +790,24 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
                   aria-label="Enter custom Role/Position"
                 />
                 <p className="mt-1 text-xs text-slate-500">2–80 characters · contact details are not allowed.</p>
+                <FieldWarning message={fieldErrors.role} />
               </div>
             )}
           </div>
           <div>
-            <Label>Manager</Label>
-            <Input value={manager} onChange={(e) => setManager(e.target.value)} />
+            <Label>Hiring contact name<RequiredMark /></Label>
+            <Input className={fieldErrors.manager ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.manager)} value={manager} onChange={(e) => setManager(e.target.value)} />
+            <FieldWarning message={fieldErrors.manager} />
           </div>
           <div>
-            <Label>Contact designation</Label>
-            <Input value={managerDesignation} onChange={(e) => setManagerDesignation(e.target.value)} placeholder="e.g. Regional Sales Manager" />
+            <Label>Hiring person type<RequiredMark /></Label>
+            <Select className={fieldErrors.designation ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.designation)} value={designationSelection} onChange={(e) => setManagerDesignation(e.target.value)}>
+              <option value="">Select type</option>{HIRING_DESIGNATIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+            </Select>
+            <FieldWarning message={fieldErrors.designation} />
           </div>
           <div>
-            <Label>Contact (phone · ABM/ASM)</Label>
+            <Label>Hiring contact mobile<RequiredMark /></Label>
             <Input
               type="tel"
               inputMode="numeric"
@@ -747,8 +821,8 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
               /* Inline style: the shared Input's own border/text classes must lose here. */
               style={contactError ? { borderColor: '#dc2626', color: '#b91c1c', backgroundColor: '#fef2f2' } : undefined}
             />
-            {contactError && (
-              <p id="vacancy-contact-error" role="alert" className="mt-1.5 text-sm font-bold text-red-700">{contactError}</p>
+            {(contactError || fieldErrors.contact) && (
+              <p id="vacancy-contact-error" role="alert" className="mt-1.5 text-sm font-bold text-red-700">⚠ {contactError || fieldErrors.contact}</p>
             )}
           </div>
           <div>
@@ -781,94 +855,60 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
             )}
           </div>
           <div>
-            <Label>Manager email</Label>
-            <Input type="email" value={managerEmail} onChange={(e) => setManagerEmail(e.target.value)} placeholder="hr@company.com" />
+            <Label>Hiring contact email</Label>
+            <Input type="email" className={fieldErrors.email ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.email)} value={managerEmail} onChange={(e) => setManagerEmail(e.target.value)} placeholder="hr@company.com" />
+            <FieldWarning message={fieldErrors.email} />
           </div>
           <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div><Label>Additional hiring contacts</Label><p className="text-xs text-slate-600">Add as many named contacts and phone numbers as needed. Email is optional.</p></div>
+              <div><Label>Additional hiring contacts</Label><p className="text-xs text-slate-600">Each added contact needs a name, type and mobile number.</p></div>
               <Button type="button" variant="secondary" onClick={() => setHiringContacts((current) => current.length < 10 ? [...current, { name: '', phone: '' }] : current)} disabled={hiringContacts.length >= 10}>+ Add contact</Button>
             </div>
             {hiringContacts.map((entry, index) => <div key={index} className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl bg-white p-3 ring-1 ring-slate-200">
               <Input value={entry.name} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, name: e.target.value } : item))} placeholder={`Contact ${index + 2} name`} aria-label={`Additional contact ${index + 1} name`} />
-              <Input value={entry.designation ?? ''} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, designation: e.target.value } : item))} placeholder="Designation (optional)" aria-label={`Additional contact ${index + 1} designation`} />
+              <Select value={entry.designation ?? ''} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, designation: e.target.value } : item))} aria-label={`Additional contact ${index + 1} hiring person type`}><option value="">Hiring person type *</option>{HIRING_DESIGNATIONS.map((value) => <option key={value} value={value}>{value}</option>)}</Select>
               <Input type="tel" inputMode="numeric" value={entry.phone} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, phone: digitsOnly(e.target.value).slice(0, MOBILE_MAX_DIGITS) } : item))} placeholder="Mobile number" aria-label={`Additional contact ${index + 1} mobile number`} />
-              <div className="flex gap-2"><Input type="email" value={entry.email ?? ''} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, email: e.target.value } : item))} placeholder="Email (optional)" aria-label={`Additional contact ${index + 1} email`} /><Button type="button" variant="ghost" onClick={() => setHiringContacts((all) => all.filter((_, i) => i !== index))} aria-label={`Remove additional contact ${index + 1}`}>Remove</Button></div>
+              <div className="flex gap-2"><Input type="email" value={entry.email ?? ''} onChange={(e) => setHiringContacts((all) => all.map((item, i) => i === index ? { ...item, email: e.target.value } : item))} placeholder="Email" aria-label={`Additional contact ${index + 1} email`} /><Button type="button" variant="ghost" onClick={() => setHiringContacts((all) => all.filter((_, i) => i !== index))} aria-label={`Remove additional contact ${index + 1}`}>Remove</Button></div>
             </div>)}
           </div>
           <div>
-            <Label>City</Label>
-            <Input value={location} onChange={(e) => setLocation(e.target.value)} />
-          </div>
-          {pharmaFields && (
-            <>
-              <div className="sm:col-span-2 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>HQ (required for MR/ABM)</Label>
-                  <Button type="button" variant="secondary" onClick={addHq}>
-                    + Add HQ
-                  </Button>
-                </div>
-                <div className="space-y-2">
-                  {hqEntries.map((entry, index) => (
-                    <div key={index} className="flex items-center gap-2">
-                      <Input
-                        value={entry}
-                        onChange={(event) => updateHq(index, event.target.value)}
-                        placeholder={index === 0 ? 'Required · e.g. Hyderabad HO' : `HQ ${index + 1}`}
-                        aria-label={`HQ entry ${index + 1}`}
-                        aria-required={index === 0}
-                        maxLength={MAX_HQ_TEXT_LENGTH}
-                        aria-invalid={hqError ? true : undefined}
-                        aria-describedby={hqError ? 'vacancy-hq-error' : undefined}
-                      />
-                      {index > 0 && (
-                        <Button type="button" variant="ghost" className="shrink-0 px-3" onClick={() => removeHq(index)} aria-label={`Remove HQ ${index + 1}`}>
-                          Remove
-                        </Button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-500">Add each head office in its own box. At least one HQ is required. Combined entries can be up to {MAX_HQ_TEXT_LENGTH} characters.</p>
-                {hqError && <p id="vacancy-hq-error" role="alert" className="text-sm font-bold text-red-700">{hqError}</p>}
-              </div>
-              <div>
-                <Label>Division (optional)</Label>
-                <Input value={division} onChange={(e) => setDivision(e.target.value)} placeholder="e.g. Cardiology" />
-              </div>
-            </>
-          )}
-          <div>
-            <Label>Salary</Label>
-            <Input value={salary} onChange={(e) => setSalary(e.target.value)} placeholder="₹2-3 LPA" />
+            <Label>City<RequiredMark /></Label>
+            <Input className={fieldErrors.location ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.location)} value={location} onChange={(e) => setLocation(e.target.value)} />
+            <FieldWarning message={fieldErrors.location} />
           </div>
           <div>
-            <Label>Experience</Label>
-            <Input value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="0-2 years" />
+            <Label>Salary<RequiredMark /></Label>
+            <Input className={fieldErrors.salary ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.salary)} value={salary} onChange={(e) => setSalary(e.target.value)} placeholder="₹2-3 LPA" />
+            <FieldWarning message={fieldErrors.salary} />
           </div>
           <div>
-            <Label>Qualification</Label>
-            <Input value={qualification} onChange={(e) => setQualification(e.target.value)} placeholder="e.g. Any degree / B.Pharm" />
+            <Label>Experience<RequiredMark /></Label>
+            <Input className={fieldErrors.experience ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.experience)} value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="0-2 years" />
+            <FieldWarning message={fieldErrors.experience} />
           </div>
           <div>
-            <Label>Age limit</Label>
-            <Input value={ageLimit} onChange={(e) => setAgeLimit(e.target.value)} placeholder="e.g. Below 25 years" />
+            <Label>Qualification<RequiredMark /></Label>
+            <Input className={fieldErrors.qualification ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.qualification)} value={qualification} onChange={(e) => setQualification(e.target.value)} placeholder="e.g. Any degree / B.Pharm" />
+            <FieldWarning message={fieldErrors.qualification} />
           </div>
           <div>
-            <Label>Number of vacancies</Label>
-            <Input value={vacancyCount} onChange={(e) => setVacancyCount(e.target.value)} placeholder="e.g. 1 position" />
+            <Label>Age limit<RequiredMark /></Label>
+            <Input className={fieldErrors.ageLimit ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.ageLimit)} value={ageLimit} onChange={(e) => setAgeLimit(e.target.value)} placeholder="e.g. Below 25 years" />
+            <FieldWarning message={fieldErrors.ageLimit} />
           </div>
-          {mode === 'admin' && (
-            <div className="flex items-center gap-2 self-end pb-1">
+          <div>
+            <Label>Number of vacancies<RequiredMark /></Label>
+            <Input className={fieldErrors.vacancyCount ? '!border-red-500 !bg-red-50' : ''} aria-invalid={Boolean(fieldErrors.vacancyCount)} value={vacancyCount} onChange={(e) => setVacancyCount(e.target.value)} placeholder="e.g. 1 position" />
+            <FieldWarning message={fieldErrors.vacancyCount} />
+          </div>
+          <div className="flex items-center gap-2 self-end pb-1">
               <input type="checkbox" id="pinned" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
               <label htmlFor="pinned" className="text-sm font-semibold text-slate-700">Pin to Priority</label>
             </div>
-          )}
         </div>
         <div className="rounded-xl ring-1 ring-amber-200 bg-amber-50/40 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <Label>Job description — one point per line</Label>
+            <Label>Job description — one point per line<RequiredMark /></Label>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -901,10 +941,13 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
           </p>
           <Textarea
             rows={6}
+            className={fieldErrors.description ? '!border-red-500 !bg-red-50' : ''}
+            aria-invalid={Boolean(fieldErrors.description)}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={'Field sales in the assigned territory\nDoctor and chemist calls as per the tour plan\nGraduate with 0-3 years of pharma experience'}
           />
+          <FieldWarning message={fieldErrors.description} />
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               type="button"
@@ -932,8 +975,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
             </div>
           )}
         </div>
-        {mode !== 'team' && (
-          <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+        <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-bold text-slate-900">Extra details</div>
@@ -995,7 +1037,6 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
               </div>
             )}
           </div>
-        )}
         <p className="text-sm font-medium text-slate-700">
           <span className="font-bold">Public to every signed-in user:</span> title, role/position, city, salary, experience,
           qualification, age limit, number of vacancies, posted date, HQ entries, division, the description above, and
@@ -1061,7 +1102,7 @@ export function VacancyForm({ job, seed, open, onClose, onSaved, mode = 'admin' 
                     <div className="text-xs text-slate-600 mt-1">
                       {[match.category, match.division, match.hq, match.qualification, match.ageLimit, match.vacancyCount, match.experience, match.salary].filter(Boolean).join(' · ')}
                     </div>
-                    {mode === 'admin' && <Button type="button" variant="secondary" className="mt-2 px-3 py-1.5 text-xs" disabled={saving} onClick={() => { void updateExistingDuplicate(match.id) }}>Update this existing vacancy</Button>}
+                    <Button type="button" variant="secondary" className="mt-2 px-3 py-1.5 text-xs" disabled={saving} onClick={() => { void updateExistingDuplicate(match.id) }}>Update this existing vacancy</Button>
                   </div>
                 ))}
               </div>

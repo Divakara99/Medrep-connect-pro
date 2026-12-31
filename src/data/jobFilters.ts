@@ -60,3 +60,8 @@ export function matchesHq(job: Locatable, hq: string): boolean {
   if (!needle) return true
   return hqEntries(job.hq).some((entry) => entry.toLowerCase().includes(needle))
 }
+
+/** True when any checked HQ matches; an empty selection leaves HQ unrestricted. */
+export function matchesAnyHq(job: Locatable, selected: readonly string[]): boolean {
+  return selected.length === 0 || selected.some((hq) => matchesHq(job, hq))
+}

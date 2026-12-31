@@ -46,9 +46,6 @@ try {
       SELECT coalesce(auth.jwt() -> 'app_metadata' ->> 'role' = 'admin', false)
          AND coalesce(auth.jwt() ->> 'aal' = 'aal2', false)
     $$;
-    CREATE FUNCTION public.is_vacancy_editor() RETURNS boolean LANGUAGE sql STABLE AS $$
-      SELECT coalesce(auth.jwt() -> 'app_metadata' ->> 'role' = 'vacancy_editor', false)
-    $$;
     CREATE TABLE public.vacancies (
       id text PRIMARY KEY,
       data jsonb NOT NULL,

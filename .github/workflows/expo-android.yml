@@ -60,3 +60,48 @@ jobs:
           name: medrep-connect-expo-apk
           path: expo-app/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+  android-app-bundle:
+    name: Expo Android App Bundle (AAB)
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_ANDROID_BILLING_CHANNEL: google_play
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: expo-app/package-lock.json
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Expo dependencies
+        working-directory: expo-app
+        run: npm ci
+      - name: Typecheck
+        working-directory: expo-app
+        run: npm run typecheck
+      - name: Generate Android project
+        working-directory: expo-app
+        run: |
+          npx expo prebuild --platform android --no-install
+          grep -Fq -- '-keep class * extends androidx.room.RoomDatabase { <init>(); }' android/app/proguard-rules.pro
+          grep -Fq -- '-keep class * extends androidx.work.InputMerger { <init>(); }' android/app/proguard-rules.pro
+      - name: Build Android App Bundle
+        working-directory: expo-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+          test -s app/build/outputs/bundle/release/app-release.aab
+          unzip -l app/build/outputs/bundle/release/app-release.aab | grep -q 'assets/index.android.bundle'
+      - name: Upload Expo AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: medrep-connect-expo-aab
+          path: expo-app/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30

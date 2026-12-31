@@ -1,7 +1,7 @@
 -- Private vacancy poster images. Run AFTER every migration that defines
 -- list_visible_jobs() (including vacancy_duplicate_check.sql and the unlock
--- migrations), and AFTER vacancy_team.sql if that file is used.
--- Uploads are allowed to administrators and vacancy editors. Downloads are
+-- migrations).
+-- Uploads are allowed to administrators only. Downloads are
 -- allowed only when the job's full contact details are visible (active
 -- subscription or paid per-job unlock).
 
@@ -26,7 +26,6 @@ CREATE POLICY vacancy_posters_admin_insert ON storage.objects
     AND (
       coalesce((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin', false)
       OR coalesce((auth.jwt() -> 'app_metadata' ->> 'is_admin') = 'true', false)
-      OR public.is_vacancy_editor()
     )
   );
 
@@ -67,119 +66,10 @@ CREATE POLICY vacancy_posters_admin_delete ON storage.objects
   );
 DROP POLICY IF EXISTS vacancy_posters_editor_delete_own ON storage.objects;
 
--- Editors may clean up their failed upload only while it is still unattached.
--- Once a vacancy references an image, its owner cannot remove it behind users.
-CREATE OR REPLACE FUNCTION public.delete_unattached_vacancy_poster(p_path text)
-RETURNS boolean
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public, auth, storage
-AS $$
-BEGIN
-  IF auth.uid() IS NULL OR NOT public.is_vacancy_editor()
-    OR split_part(coalesce(p_path, ''), '/', 1) <> auth.uid()::text THEN
-    RAISE EXCEPTION 'Cannot remove this vacancy poster.' USING ERRCODE = '42501';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.vacancies WHERE data ->> 'posterPath' = p_path) THEN
-    RAISE EXCEPTION 'An attached vacancy poster cannot be removed.' USING ERRCODE = '42501';
-  END IF;
-  DELETE FROM storage.objects
-  WHERE bucket_id = 'vacancy-posters' AND name = p_path;
-  RETURN FOUND;
-END;
-$$;
-REVOKE ALL ON FUNCTION public.delete_unattached_vacancy_poster(text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.delete_unattached_vacancy_poster(text) TO authenticated;
-
--- list_visible_jobs() is replaced here once, to add posterPath without changing
--- any existing entitlement fields. Apply this after the latest unlock SQL.
-CREATE OR REPLACE FUNCTION public.list_visible_jobs()
-RETURNS SETOF jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $$
-DECLARE
-  can_view_private boolean := false;
-BEGIN
-  IF auth.uid() IS NULL THEN
-    RAISE EXCEPTION 'Sign in to see jobs.' USING ERRCODE = '28000';
-  END IF;
-
-  SELECT coalesce(subscribed_until > now(), false)
-  INTO can_view_private
-  FROM public.user_accounts
-  WHERE user_id = auth.uid();
-
-  RETURN QUERY
-  SELECT jsonb_build_object(
-      'id', v.id,
-      'title', v.data ->> 'title',
-      'location', v.data ->> 'location',
-      'category', v.data ->> 'category',
-      'salary', v.data ->> 'salary',
-      'experience', v.data ->> 'experience',
-      'qualification', v.data ->> 'qualification',
-      'ageLimit', v.data ->> 'ageLimit',
-      'vacancyCount', v.data ->> 'vacancyCount',
-      'description', v.data ->> 'description',
-      'hq', v.data ->> 'hq',
-      'division', v.data ->> 'division',
-      'pinned', coalesce((v.data ->> 'pinned')::boolean, false),
-      'postedAt', coalesce((v.data ->> 'postedAt')::bigint, 0),
-      'companyUnlocked', EXISTS (
-        SELECT 1 FROM public.company_unlocks AS cu
-        WHERE cu.user_id = auth.uid() AND cu.job_id = v.id AND cu.expires_at > now()
-      ),
-      'unlockExpiresAt', (
-        SELECT max(cu.expires_at)::text FROM public.company_unlocks AS cu
-        WHERE cu.user_id = auth.uid() AND cu.job_id = v.id AND cu.expires_at > now()
-      ),
-      'jobUnlocked', EXISTS (
-        SELECT 1 FROM public.job_unlocks AS ju
-        WHERE ju.user_id = auth.uid() AND ju.job_id = v.id
-          AND ju.payment_status = 'paid'
-          AND (ju.expires_at IS NULL OR ju.expires_at > now())
-      ),
-      'jobUnlockExpiresAt', (
-        SELECT max(ju.expires_at)::text FROM public.job_unlocks AS ju
-        WHERE ju.user_id = auth.uid() AND ju.job_id = v.id
-          AND ju.payment_status = 'paid'
-          AND (ju.expires_at IS NULL OR ju.expires_at > now())
-          AND (ju.expires_at IS NULL OR ju.expires_at < 'infinity'::timestamptz)
-      )
-    ) || CASE
-      WHEN can_view_private OR EXISTS (
-        SELECT 1 FROM public.job_unlocks AS ju
-        WHERE ju.user_id = auth.uid() AND ju.job_id = v.id
-          AND ju.payment_status = 'paid'
-          AND (ju.expires_at IS NULL OR ju.expires_at > now())
-      ) THEN jsonb_build_object(
-        'company', v.data ->> 'company',
-        'manager', v.data ->> 'manager',
-        'contact', v.data ->> 'contact',
-        'managerAltPhone', v.data ->> 'managerAltPhone',
-        'managerEmail', v.data ->> 'managerEmail',
-        'posterPath', v.data ->> 'posterPath'
-      )
-      WHEN EXISTS (
-        SELECT 1 FROM public.company_unlocks AS cu
-        WHERE cu.user_id = auth.uid() AND cu.job_id = v.id AND cu.expires_at > now()
-      ) THEN jsonb_build_object('company', v.data ->> 'company')
-      ELSE '{}'::jsonb
-    END
-  FROM public.vacancies AS v
-  WHERE coalesce(v.data ->> 'deleted', 'false') <> 'true'
-  ORDER BY coalesce((v.data ->> 'pinned')::boolean, false) DESC,
-           coalesce((v.data ->> 'postedAt')::bigint, 0) DESC
-  LIMIT 500;
-END;
-$$;
-
--- Keep the vacancy-team posting RPC in sync so employee-created vacancies can
--- also attach the private poster. A caller may reference only an object they
--- uploaded under their own Auth user folder.
-CREATE OR REPLACE FUNCTION public.employee_post_vacancy(p_fields jsonb)
+-- Keep the administrator-gated posting RPC in sync so approved submissions
+-- can attach the private poster. The caller may reference only an object under
+-- their own Auth user folder.
+CREATE OR REPLACE FUNCTION public.admin_post_vacancy(p_fields jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -200,8 +90,8 @@ DECLARE
     'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'
   ];
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can post vacancies.' USING ERRCODE = '42501';
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
+    RAISE EXCEPTION 'Only an administrator can post vacancies.' USING ERRCODE = '42501';
   END IF;
 
   v_title := btrim(coalesce(p_fields ->> 'title', ''));
@@ -276,8 +166,8 @@ BEGIN
   );
 END;
 $$;
-REVOKE ALL ON FUNCTION public.employee_post_vacancy(jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.employee_post_vacancy(jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.admin_post_vacancy(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_post_vacancy(jsonb) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.list_visible_jobs() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.list_visible_jobs() TO authenticated;

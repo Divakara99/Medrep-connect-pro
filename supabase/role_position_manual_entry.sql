@@ -21,7 +21,6 @@ DECLARE
 BEGIN
   actor_role_value := CASE
     WHEN public.is_app_admin() THEN 'admin'
-    WHEN public.is_vacancy_editor() THEN 'vacancy_editor'
     ELSE 'system'
   END;
 
@@ -142,7 +141,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.employee_post_vacancy(p_fields jsonb)
+CREATE OR REPLACE FUNCTION public.admin_post_vacancy(p_fields jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -164,8 +163,8 @@ DECLARE
     'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'
   ];
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can post vacancies.' USING ERRCODE = '42501';
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
+    RAISE EXCEPTION 'Only an administrator can post vacancies.' USING ERRCODE = '42501';
   END IF;
 
   v_title := btrim(coalesce(p_fields ->> 'title', ''));
@@ -251,49 +250,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.employee_post_vacancy(jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.employee_post_vacancy(jsonb) TO authenticated;
-
-CREATE OR REPLACE FUNCTION public.employee_list_vacancies()
-RETURNS SETOF jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public, auth
-AS $$
-BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can list vacancies here.' USING ERRCODE = '42501';
-  END IF;
-
-  -- Only the fields the team needs to post, answer and delete. Contact details,
-  -- manager names and descriptions are not returned.
-  RETURN QUERY
-  SELECT jsonb_build_object(
-      'id', v.id,
-      'title', v.data ->> 'title',
-      'company', v.data ->> 'company',
-      'location', v.data ->> 'location',
-      'category', v.data ->> 'category',
-      'rolePosition', nullif(v.data ->> 'rolePosition', ''),
-      'qualification', v.data ->> 'qualification',
-      'ageLimit', v.data ->> 'ageLimit',
-      'vacancyCount', v.data ->> 'vacancyCount',
-      'postedAt', CASE WHEN v.data ->> 'postedAt' ~ '^[0-9]{1,13}$' THEN (v.data ->> 'postedAt')::bigint ELSE 0 END,
-      'postedBy', coalesce(v.data ->> 'postedBy', ''),
-      'fillCheck', v.data -> 'fillCheck'
-    )
-  FROM public.vacancies AS v
-  WHERE coalesce(v.data ->> 'deleted', 'false') <> 'true'
-  ORDER BY CASE WHEN v.data ->> 'postedAt' ~ '^[0-9]{1,13}$' THEN (v.data ->> 'postedAt')::bigint ELSE 0 END DESC
-  LIMIT 500;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.employee_list_vacancies() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.employee_list_vacancies() TO authenticated;
-
-REVOKE ALL ON FUNCTION public.list_visible_jobs() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.list_visible_jobs() TO authenticated;
-
-NOTIFY pgrst, 'reload schema';
-COMMIT;
+REVOKE ALL ON FUNCTION public.admin_post_vacancy(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_post_vacancy(jsonb) TO authenticated;

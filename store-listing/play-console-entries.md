@@ -75,19 +75,21 @@ so it re-confirms against the new AAB; Google re-checks declarations on upload.
 
 ## 4. Monetise → Products → In-app products (one-time)
 
-These must exist and be **Active** before the release is reviewed, with the same
-product IDs the app asks Play for. Price in Play Console is what the Android app
-shows — the website price comes from the Admin → Plans table and is separate.
+Keep the 1-, 10-, 15-, and 30-day product IDs **Active**. Retire the
+90-, 180-, and 365-day products so they are no longer offered for new purchases.
+The Android app displays Play's price string; the website price comes from the
+Admin → Plans table and is separate. Keep retired product IDs for historical
+purchase verification rather than deleting them.
 
-| Product ID | What the user gets | Price to keep in Play Console |
-|---|---|---|
-| `medrep_pass_5d` | 1 day | ₹19 |
-| `medrep_pass_10d` | 10 days | ₹99 |
-| `medrep_pass_15d` | 15 days | ₹149 |
-| `medrep_pass_30d` | 30 days | ₹249 |
-| `medrep_pass_90d` | 90 days | ₹599 |
-| `medrep_pass_180d` | 180 days | ₹999 |
-| `medrep_pass_365d` | 365 days | ₹1,799 |
+| Product ID | What the user gets | Price in Play Console | Status |
+|---|---|---:|---|
+| `medrep_pass_5d` | 1 day | ₹19 | Active |
+| `medrep_pass_10d` | 10 days | ₹99 | Active |
+| `medrep_pass_15d` | 15 days | ₹149 | Active |
+| `medrep_pass_30d` | 30 days | ₹249 | Active |
+| `medrep_pass_90d` | 90 days | ₹599 | Retired |
+| `medrep_pass_180d` | 180 days | ₹999 | Retired |
+| `medrep_pass_365d` | 365 days | ₹1,799 | Retired |
 
 - Every one is a **one-time product**, not a subscription — passes add their days
   to the current expiry and nothing auto-renews.

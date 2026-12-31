@@ -22,7 +22,7 @@ const javascript = ts.transpileModule(source, {
 }).outputText
 const file = join(process.env.TMPDIR || '/tmp', `mrc-http-${process.pid}.mjs`)
 await writeFile(file, javascript)
-const { adminAccessAllowed, isAdmin, isVacancyEditor, isUuid, jsonResponse } = await import(pathToFileURL(file).href)
+const { adminAccessAllowed, isAdmin, isUuid, jsonResponse } = await import(pathToFileURL(file).href)
 
 // ---- The sign-in code switch ----
 assert.equal(adminAccessAllowed(true, true), true, 'verified session with the code ON')
@@ -36,16 +36,12 @@ assert.equal(adminAccessAllowed(false, 'false'), false, 'a string never turns th
 
 // ---- Role parsing (trusted app_metadata only) ----
 assert.equal(isAdmin({ role: 'admin' }), true)
-assert.equal(isAdmin({ role: 'vacancy_editor' }), false, 'the team role is not an administrator')
 assert.equal(isAdmin({ is_admin: true }), true)
 assert.equal(isAdmin({ is_admin: 'true' }), true)
 assert.equal(isAdmin({ is_admin: 'false' }), false)
 assert.equal(isAdmin({ role: 'user' }), false)
 assert.equal(isAdmin(undefined), false)
 assert.equal(isAdmin(null), false)
-assert.equal(isVacancyEditor({ role: 'vacancy_editor' }), true)
-assert.equal(isVacancyEditor({ role: 'admin' }), false)
-assert.equal(isVacancyEditor(undefined), false)
 
 // ---- Small helpers the push function relies on ----
 assert.equal(isUuid('11111111-1111-4111-8111-111111111111'), true)

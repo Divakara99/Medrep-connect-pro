@@ -36,9 +36,6 @@ export const FALLBACK_PLANS: Plan[] = [
   { id: 'p10', title: '10 Days Basic', days: 10, price: 99, tagline: 'Short hunt for a field role', active: true, playProductId: 'medrep_pass_10d' },
   { id: 'p15', title: '15 Days Pro', days: 15, price: 149, tagline: 'Most chosen for MR switchers', popular: true, active: true, playProductId: 'medrep_pass_15d' },
   { id: 'p30', title: '30 Days Standard', days: 30, price: 249, tagline: 'Full month of unlocked jobs', active: true, playProductId: 'medrep_pass_30d' },
-  { id: 'p90', title: '3 Months Premium', days: 90, price: 599, tagline: 'Serious job seekers', active: true, playProductId: 'medrep_pass_90d' },
-  { id: 'p180', title: '6 Months Elite', days: 180, price: 999, tagline: 'Long-haul career move', active: true, playProductId: 'medrep_pass_180d' },
-  { id: 'p365', title: '1 Year Ultimate', days: 365, price: 1799, tagline: 'Best value — year-long access', active: true, playProductId: 'medrep_pass_365d' },
 ]
 
 // The previous build kept editable display overrides (and once prices) in

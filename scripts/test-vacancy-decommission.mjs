@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const migration = await readFile(new URL('../supabase/vacancy_team_decommission.sql', import.meta.url), 'utf8')
+const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8')
+const admin = await readFile(new URL('../src/screens/AdminScreen.tsx', import.meta.url), 'utf8')
+const expo = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
+const poster = await readFile(new URL('../src/data/vacancyPoster.ts', import.meta.url), 'utf8')
+assert.match(migration, /DROP TABLE IF EXISTS public\.vacancy_employees/)
+assert.match(migration, /DROP FUNCTION IF EXISTS public\.employee_list_vacancies\(\)/)
+assert.match(migration, /ALTER FUNCTION public\.employee_post_vacancy\(jsonb\) RENAME TO admin_post_vacancy/)
+assert.match(migration, /public\.admin_post_vacancy_from_source\(current_submission\.data/)
+assert.match(migration, /CREATE OR REPLACE FUNCTION public\.is_vacancy_editor\(\)[\s\S]*?SELECT false/)
+assert.match(migration, /raw_app_meta_data.*- 'role'/)
+assert.match(migration, /data = data - 'fillCheck'/)
+assert.doesNotMatch(app, /VacancyPortal|VacancyLoginScreen|portal=vacancy/)
+assert.doesNotMatch(admin, /VacancyTeamAdmin|Vacancy team|Ask team|fillCheckState/)
+assert.doesNotMatch(expo, /vacancy_editor|Vacancy team|onOpenStaff\('vacancy'\)/)
+assert.doesNotMatch(poster, /vacancy_editor|delete_unattached_vacancy_poster/)
+console.log('vacancy decommission: employee role access and portal removed; admin vacancies remain — passed')

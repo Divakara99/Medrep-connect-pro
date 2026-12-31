@@ -8,12 +8,15 @@ import { CATEGORIES, cityOptions, filterJobs, hqOptions, jobStats, sortedJobs, t
 import type { User } from '../data/auth'
 import { isSubscribed } from '../data/auth'
 import { CREATOR } from '../data/creator'
+import { JOB_TYPE_OPTIONS, matchesJobTypes, type JobTypeOption } from '../data/jobTypeFilter'
 
 const EXP_OPTIONS = ['All', 'Fresher', '0–2 years', '2–5 years', '5+ years']
 
 export function HomeScreen({
   user,
   jobs,
+  savedJobIds,
+  onToggleSaved,
   onOpenJob,
   onApply,
   onWatchUnlock,
@@ -22,6 +25,8 @@ export function HomeScreen({
 }: {
   user: User
   jobs: Job[]
+  savedJobIds: ReadonlySet<string>
+  onToggleSaved: (job: Job) => void
   onOpenJob: (j: Job) => void
   onApply: (j: Job) => void
   onWatchUnlock?: (j: Job) => void
@@ -30,9 +35,10 @@ export function HomeScreen({
 }) {
   const [query, setQuery] = useState('')
   const [city, setCity] = useState('All')
-  const [hq, setHq] = useState('All')
-  const [category, setCategory] = useState<JobCategory>('All')
+  const [hq, setHq] = useState<string[]>([])
+  const [category, setCategory] = useState<Exclude<JobCategory, 'All'>[]>([])
   const [experience, setExperience] = useState('All')
+  const [jobTypes, setJobTypes] = useState<JobTypeOption[]>([])
   const [showFilters, setShowFilters] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const unlocked = isSubscribed(user)
@@ -44,9 +50,9 @@ export function HomeScreen({
   const list = useMemo(() => {
     let filtered = filterJobs(jobs, {
       query,
-      category,
+      categories: category,
       city: city === 'All' ? '' : city,
-      hq: hq === 'All' ? '' : hq,
+      hqs: hq,
     })
     if (experience !== 'All') {
       filtered = filtered.filter((j) => {
@@ -58,18 +64,20 @@ export function HomeScreen({
         return true
       })
     }
+    filtered = filtered.filter((job) => matchesJobTypes(job, jobTypes))
     return sortedJobs(filtered)
-  }, [jobs, query, category, experience, city, hq])
+  }, [jobs, query, category, experience, city, hq, jobTypes])
 
   function clearFilters() {
-    setQuery(''); setCity('All'); setHq('All'); setCategory('All'); setExperience('All')
+    setQuery(''); setCity('All'); setHq([]); setCategory([]); setExperience('All'); setJobTypes([])
   }
 
   const activeFilterCount =
-    (category !== 'All' ? 1 : 0) +
+    (category.length > 0 ? 1 : 0) +
     (experience !== 'All' ? 1 : 0) +
+    (jobTypes.length > 0 ? 1 : 0) +
     (city !== 'All' ? 1 : 0) +
-    (hq !== 'All' ? 1 : 0)
+    (hq.length > 0 ? 1 : 0)
 
   const firstName = user.name.trim().split(' ')[0] || 'there'
 
@@ -155,17 +163,42 @@ export function HomeScreen({
                 <option value="All">City: All</option>
                 {cities.map((c) => <option key={c} value={c}>City: {c}</option>)}
               </Select>
-              <Select aria-label="Filter by HQ" value={hq} onChange={(e) => setHq(e.target.value)}>
-                <option value="All">HQ: All</option>
-                {headquarters.map((h) => <option key={h} value={h}>HQ: {h}</option>)}
-              </Select>
-              <Select aria-label="Filter by Role/Position" value={category} onChange={(e) => setCategory(e.target.value as JobCategory)}>
-                {CATEGORIES.map((c) => <option key={c} value={c}>Role/Position: {c}</option>)}
-              </Select>
+              <fieldset className="rounded-xl border border-slate-200 p-2.5">
+                <legend className="px-1 text-xs font-bold text-slate-700">HQ / Headquarter</legend>
+                {headquarters.length ? <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{headquarters.map((item) => {
+                  const checked = hq.includes(item)
+                  return <label key={item} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
+                    <input type="checkbox" checked={checked} onChange={() => setHq((current) => checked ? current.filter((hqItem) => hqItem !== item) : [...current, item])} aria-label={`Filter HQ ${item}`} className="h-4 w-4 accent-brand-700" />
+                    {item}
+                  </label>
+                })}</div> : <p className="text-xs text-slate-500">HQ choices appear once vacancies include HQ details.</p>}
+              </fieldset>
+              <fieldset className="rounded-xl border border-slate-200 p-2.5">
+                <legend className="px-1 text-xs font-bold text-slate-700">Category</legend>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{CATEGORIES.filter((item): item is Exclude<JobCategory, 'All'> => item !== 'All').map((item) => {
+                  const checked = category.includes(item)
+                  return <label key={item} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
+                    <input type="checkbox" checked={checked} onChange={() => setCategory((current) => checked ? current.filter((value) => value !== item) : [...current, item])} aria-label={`Filter category ${item}`} className="h-4 w-4 accent-brand-700" />
+                    {item}
+                  </label>
+                })}</div>
+              </fieldset>
               <Select aria-label="Filter by experience" value={experience} onChange={(e) => setExperience(e.target.value)}>
                 {EXP_OPTIONS.map((e) => <option key={e} value={e}>Exp: {e}</option>)}
               </Select>
             </div>
+            <fieldset className="rounded-xl border border-slate-200 p-2.5">
+              <legend className="px-1 text-xs font-bold text-slate-700">Job type</legend>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {JOB_TYPE_OPTIONS.map((type) => {
+                  const checked = jobTypes.includes(type)
+                  return <label key={type} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
+                    <input type="checkbox" checked={checked} onChange={() => setJobTypes((current) => checked ? current.filter((item) => item !== type) : [...current, type])} aria-label={`Filter job type ${type}`} className="h-4 w-4 accent-brand-700" />
+                    {type}
+                  </label>
+                })}
+              </div>
+            </fieldset>
             {cities.length === 0 && headquarters.length === 0 && (
               <p className="px-1 text-xs font-semibold text-slate-500">
                 City and HQ choices appear once vacancies are published.
@@ -181,11 +214,11 @@ export function HomeScreen({
       {/* Category chips */}
       <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5">
         {CATEGORIES.map((c) => {
-          const active = category === c
+          const active = c === 'All' ? category.length === 0 : category.includes(c as Exclude<JobCategory, 'All'>)
           return (
             <button
               key={c}
-              onClick={() => setCategory(c)}
+              onClick={() => setCategory((current) => c === 'All' ? [] : current.includes(c as Exclude<JobCategory, 'All'>) ? current.filter((item) => item !== c) : [...current, c as Exclude<JobCategory, 'All'>])}
               aria-pressed={active}
               className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${
                 active
@@ -205,10 +238,10 @@ export function HomeScreen({
       <div className="flex items-end justify-between gap-2">
         <div>
           <h2 className="text-lg font-extrabold leading-tight tracking-tight text-slate-900">
-            {category === 'All' ? 'Apply to these jobs' : `${category} openings`}
+            {category.length === 0 ? 'Apply to these jobs' : `${category.join(', ')} openings`}
           </h2>
           <p className="mt-0.5 text-xs font-medium italic text-slate-500">
-            {category === 'All' ? `Top ${list.length} job${list.length === 1 ? '' : 's'} that match your profile` : 'Newest first'}
+            {category.length === 0 ? `Top ${list.length} job${list.length === 1 ? '' : 's'} that match your profile` : 'Newest first'}
           </p>
         </div>
         <Badge color="brand">{list.length} roles</Badge>
@@ -232,6 +265,8 @@ export function HomeScreen({
               key={j.id}
               job={j}
               unlocked={unlocked}
+              saved={savedJobIds.has(j.id)}
+              onToggleSaved={onToggleSaved}
               onClick={() => onOpenJob(j)}
               onApply={onApply}
               onWatchUnlock={onWatchUnlock}

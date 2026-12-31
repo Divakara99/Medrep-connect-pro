@@ -143,7 +143,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.employee_post_vacancy(p_fields jsonb)
+CREATE OR REPLACE FUNCTION public.admin_post_vacancy(p_fields jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -165,8 +165,8 @@ DECLARE
     'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'
   ];
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can post vacancies.' USING ERRCODE = '42501';
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
+    RAISE EXCEPTION 'Only an administrator can post vacancies.' USING ERRCODE = '42501';
   END IF;
 
   v_title := btrim(coalesce(p_fields ->> 'title', ''));
@@ -312,9 +312,9 @@ BEGIN
 END;
 $function$;
 
--- Source-aware wrappers used by the team form, CSV batch uploader and admin-approved submissions.
--- Keep the existing role check in employee_post_vacancy() as the final write gate.
-CREATE OR REPLACE FUNCTION public.employee_post_vacancy_from_source(
+-- Source-aware posting wrapper used by administrator-approved submissions.
+-- admin_post_vacancy() remains administrator-gated as the final write gate.
+CREATE OR REPLACE FUNCTION public.admin_post_vacancy_from_source(
   p_fields jsonb, p_source_type text DEFAULT 'manual', p_expiry_days integer DEFAULT 21
 )
 RETURNS jsonb
@@ -328,7 +328,7 @@ DECLARE
   expiry_value integer := greatest(1, least(coalesce(p_expiry_days, 21), 90));
   vacancy_id text;
 BEGIN
-  posted := public.employee_post_vacancy(p_fields);
+  posted := public.admin_post_vacancy(p_fields);
   vacancy_id := posted ->> 'id';
   UPDATE public.vacancies
   SET source_type = source_value,
@@ -340,43 +340,12 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.employee_bulk_post_vacancies(
-  p_rows jsonb, p_source_type text DEFAULT 'csv_bulk', p_expiry_days integer DEFAULT 21
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public, auth
-AS $$
-DECLARE
-  item jsonb;
-  posted jsonb;
-  results jsonb := '[]'::jsonb;
-  row_count integer;
-BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can post vacancies.' USING ERRCODE = '42501';
-  END IF;
-  IF jsonb_typeof(p_rows) <> 'array' THEN RAISE EXCEPTION 'Vacancy rows must be a list.' USING ERRCODE = '22023'; END IF;
-  row_count := jsonb_array_length(p_rows);
-  IF row_count < 1 OR row_count > 50 THEN RAISE EXCEPTION 'Upload between 1 and 50 vacancies at a time.' USING ERRCODE = '22023'; END IF;
-  FOR item IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
-    posted := public.employee_post_vacancy_from_source(item, p_source_type, p_expiry_days);
-    results := results || jsonb_build_array(posted);
-  END LOOP;
-  RETURN results;
-END;
-$$;
-
-
 REVOKE ALL ON FUNCTION public.list_visible_jobs() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.list_visible_jobs() TO authenticated;
-REVOKE ALL ON FUNCTION public.employee_post_vacancy(jsonb) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.employee_post_vacancy_from_source(jsonb,text,integer) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.employee_bulk_post_vacancies(jsonb,text,integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.employee_post_vacancy(jsonb) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.employee_post_vacancy_from_source(jsonb,text,integer) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.employee_bulk_post_vacancies(jsonb,text,integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.admin_post_vacancy(jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.admin_post_vacancy_from_source(jsonb,text,integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_post_vacancy(jsonb) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_post_vacancy_from_source(jsonb,text,integer) TO authenticated;
 REVOKE ALL ON FUNCTION public.submit_vacancy_for_review(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_vacancy_for_review(jsonb) TO authenticated;
 

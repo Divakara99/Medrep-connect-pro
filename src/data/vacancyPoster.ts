@@ -47,12 +47,6 @@ export async function uploadVacancyPoster(file: File): Promise<PosterUploadResul
 /** Remove an uploaded poster after its job record has been updated. */
 export async function deleteVacancyPoster(path: string): Promise<void> {
   if (!path) return
-  const { data: { user } } = await supabase.auth.getUser()
-  if (user?.app_metadata?.role === 'vacancy_editor') {
-    const { error } = await supabase.rpc('delete_unattached_vacancy_poster', { p_path: path })
-    if (error) throw new Error(error.message || 'The unattached poster could not be removed.')
-    return
-  }
   const { error } = await supabase.storage.from(BUCKET).remove([path])
   if (error) throw new Error(error.message || 'The old vacancy poster could not be removed.')
 }

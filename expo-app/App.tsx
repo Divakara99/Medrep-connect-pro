@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, Alert, AppState, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Platform,
-  Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TextInput,
+  Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput,
   View, useWindowDimensions, Share,
 } from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -9,24 +9,30 @@ import { StatusBar as ExpoStatusBar } from 'expo-status-bar'
 import { Ionicons } from '@expo/vector-icons'
 import type { Session } from '@supabase/supabase-js'
 import { formatMobile, isContactUnlocked, loadVacancies, supabase, whatsappNumber, type Vacancy } from './src/supabase'
+import { listSavedVacancyIds, setVacancySaved } from './src/savedVacancies'
 import PlanCheckout from './src/PlanCheckout'
 import AccountHub from './src/AccountHub.native'
+import MyPostedVacanciesScreen from './src/MyPostedVacancies.native'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import * as Crypto from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
 import { NativeContentAds, watchRewardedUnlock } from './src/NativeAds'
 import { purchaseSingleJobUnlock } from './src/JobUnlock'
-import StaffPortal from './StaffPortal'
+// Use the full administrator portal in the Expo web preview too. The generic
+// platform fallback is only a lightweight redirect placeholder.
+import AdminPortal from './AdminPortal.native'
+import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, isVacancyCategory, type VacancyCategory } from '../src/data/vacancyCategories'
+import { JOB_TYPE_OPTIONS, matchesJobTypes, type JobTypeOption } from '../src/data/jobTypeFilter'
 
 type TabKey = 'home' | 'priority' | 'applications' | 'account'
-type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans'
-type NativeApplication = { id: string; jobTitle: string; company?: string; manager?: string; channel?: string; to?: string; sentAt?: number; resumeFileName?: string }
+type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans' | 'myVacancies' | 'savedJobs'
+type NativeApplication = { id: string; jobId?: string; jobTitle: string; company?: string; manager?: string; channel?: string; to?: string; sentAt?: number; resumeFileName?: string }
 type NativeRequest = { id: string; kind: string; subject: string; message?: string; details?: Record<string, unknown>; status: string; admin_reply?: string | null; created_at: string }
 type ResumeRecord = { id: string; file_name: string; mime_type: string; size_bytes: number; storage_path: string; uploaded_at: string; expires_at: string }
 type EducationEntry = { id: string; level: string; course: string; institution: string; year: string }
 type CompanyEntry = { id: string; companyName: string; role: string; hq: string; startDate: string; endDate: string; duration?: string; description?: string; isCurrent?: boolean }
-type JobFilterSelection = { category: string; location: string; hq: string; experienceLevel: 'Any' | 'Fresher' | 'Experienced'; jobType: 'Any' | 'Full-time' | 'Part-time' | 'Contract' | 'Internship' }
+type JobFilterSelection = { category: string[]; location: string; hq: string[]; experienceLevel: 'Any' | 'Fresher' | 'Experienced'; jobType: JobTypeOption[] }
 type Profile = { full_name?: string; phone?: string; city?: string; state?: string; address?: string; dob?: string; gender?: string; languages?: string; skills?: string; preferredRoles?: string; currentRole?: string; currentHq?: string; preferredHq?: string; ctc?: string; noticePeriod?: string; education?: string; experience?: string; educationEntries?: EducationEntry[]; workStatus?: 'fresher' | 'experienced'; currentCompany?: CompanyEntry; previousCompanies?: CompanyEntry[]; bio?: string; photoPath?: string; _sourceData?: Record<string, unknown> }
 type Plan = { id: string; title: string; days: number; amount_paise: number; tagline?: string; popular?: boolean; play_product_id?: string }
 type AuthMode = 'signin' | 'signup' | 'reset'
@@ -52,16 +58,32 @@ const JOB_CATEGORY_FILTERS = [
   { label: 'Pharma Marketing', categories: [], terms: ['pharma marketing', 'pharmaceutical marketing'] },
   ...['Part-time', 'E-commerce', 'Finance', 'Banking', 'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'].map((value) => ({ label: value, categories: [value], terms: [value.toLowerCase()] })),
 ]
-const EMPTY_JOB_FILTERS: JobFilterSelection = { category: 'All', location: '', hq: '', experienceLevel: 'Any', jobType: 'Any' }
+const EMPTY_JOB_FILTERS: JobFilterSelection = { category: [], location: '', hq: [], experienceLevel: 'Any', jobType: [] }
 const emptyEducation = (): EducationEntry => ({ id: Crypto.randomUUID(), level: '', course: '', institution: '', year: '' })
 const emptyCompany = (): CompanyEntry => ({ id: Crypto.randomUUID(), companyName: '', role: '', hq: '', startDate: '', endDate: '' })
 
-function matchesCategory(job: Vacancy, label: string): boolean {
-  const filter = JOB_CATEGORY_FILTERS.find((item) => item.label === label)
-  if (!filter || label === 'All') return true
+function vacancyHasCompanyField(job: Vacancy): boolean {
+  if (!isVacancyCategory(job.category)) return true
+  const config = CATEGORY_FIELDS[job.category]
+  return [...config.required, ...config.optional].some((field) => field.key === 'company_name')
+}
+function visibleCategoryFields(job: Vacancy): Array<{ label: string; value: string }> {
+  if (!isVacancyCategory(job.category)) return []
+  const config = CATEGORY_FIELDS[job.category]
+  return [...config.required, ...config.optional]
+    .filter((field) => !['salary','job_description','experience','qualification'].includes(field.key))
+    .map((field) => ({ label: field.label, raw: job.meta?.[field.key] }))
+    .filter((field) => field.raw !== undefined && field.raw !== null && (typeof field.raw !== 'string' || field.raw.trim()) && (!Array.isArray(field.raw) || field.raw.length > 0))
+    .map((field) => ({ label: field.label, value: Array.isArray(field.raw) ? field.raw.join(', ') : String(field.raw) }))
+}
+function matchesCategory(job: Vacancy, selected: readonly string[]): boolean {
+  if (selected.length === 0) return true
   const category = (job.category ?? '').toLowerCase()
   const content = `${job.title} ${job.rolePosition ?? ''} ${job.category}`.toLowerCase()
-  return filter.categories.some((item) => category === item.toLowerCase()) || filter.terms.some((term) => term.length <= 3 ? new RegExp(`\b${term}\b`).test(content) : content.includes(term))
+  return selected.some((label) => {
+    const filter = JOB_CATEGORY_FILTERS.find((item) => item.label === label)
+    return Boolean(filter && (filter.categories.some((item) => category === item.toLowerCase()) || filter.terms.some((term) => term.length <= 3 ? new RegExp(`\\b${term}\\b`).test(content) : content.includes(term))))
+  })
 }
 function companyDurationMonths(entry: CompanyEntry, current = false): number | null {
   const parse = (value: string) => {
@@ -106,19 +128,12 @@ function experienceSummary(status: 'fresher' | 'experienced', current: CompanyEn
 function matchesJobFilters(job: Vacancy, filters: JobFilterSelection): boolean {
   if (!matchesCategory(job, filters.category)) return false
   if (filters.location && !job.location.toLowerCase().includes(filters.location.trim().toLowerCase())) return false
-  if (filters.hq && !(job.hq ?? '').toLowerCase().includes(filters.hq.trim().toLowerCase())) return false
+  if (filters.hq.length > 0 && !filters.hq.some((hq) => (job.hq ?? '').toLowerCase().includes(hq.trim().toLowerCase()))) return false
   const experience = (job.experience ?? '').toLowerCase()
   const fresherPosting = /fresher|entry.level|no experience|(?:^|[^0-9])0\s*(?:years?|yrs?)/.test(experience)
   if (filters.experienceLevel === 'Fresher' && !fresherPosting) return false
   if (filters.experienceLevel === 'Experienced' && (!experience || fresherPosting)) return false
-  if (filters.jobType !== 'Any') {
-    const rawJob = job as Vacancy & { jobType?: string; employmentType?: string; type?: string; extraFields?: Array<{ label?: string; value?: string }> }
-    const extraType = rawJob.extraFields?.find((item) => /job type|employment type|work type/i.test(item.label ?? ''))?.value
-    const text = [rawJob.jobType, rawJob.employmentType, rawJob.type, extraType, job.title, job.description, job.category]
-      .filter(Boolean).join(' ').toLowerCase().replace(/[–—]/g, '-')
-    const inferred = /part[ -]?time/.test(text) ? 'Part-time' : /intern(ship)?/.test(text) ? 'Internship' : /contract|temporary|fixed.term/.test(text) ? 'Contract' : /full[ -]?time/.test(text) ? 'Full-time' : 'Full-time'
-    if (inferred !== filters.jobType) return false
-  }
+  if (!matchesJobTypes(job, filters.jobType)) return false
   return true
 }
 
@@ -130,7 +145,7 @@ export default function App() {
   const [accessChecking, setAccessChecking] = useState(false)
   const accountBlockedRef = useRef(false)
   const [authMode, setAuthMode] = useState<AuthMode>('signin')
-  const [staffPortal, setStaffPortal] = useState<'admin' | 'vacancy' | null>(null)
+  const [adminPortal, setAdminPortal] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -145,6 +160,7 @@ export default function App() {
   const [rewardBusyJobId, setRewardBusyJobId] = useState<string | null>(null)
   const [singleUnlockBusyId, setSingleUnlockBusyId] = useState<string | null>(null)
   const [jobs, setJobs] = useState<Vacancy[]>([])
+  const [savedJobIds, setSavedJobIds] = useState<Set<string>>(() => new Set())
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsError, setJobsError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -165,7 +181,8 @@ export default function App() {
   const [subscribedUntil, setSubscribedUntil] = useState<string | null>(null)
   const [suggestOpen, setSuggestOpen] = useState(false)
   const [suggestBusy, setSuggestBusy] = useState(false)
-  const [suggest, setSuggest] = useState({ title: '', company: '', role: 'MR', city: '', hq: '', division: '', hiringName: '', phone: '', email: '' })
+  const [suggest, setSuggest] = useState({ category: VACANCY_CATEGORIES[0], values: {} as Record<string, string> })
+  const [suggestErrors, setSuggestErrors] = useState<Record<string, string>>({})
   const contentMax = Math.min(width - 32, 720)
 
   const refreshJobs = useCallback(async () => {
@@ -177,7 +194,7 @@ export default function App() {
   }, [])
 
   const verifyAccountAccess = useCallback(async (nextSession: Session | null) => {
-    if (!nextSession || nextSession.user.app_metadata?.role === 'admin' || nextSession.user.app_metadata?.role === 'vacancy_editor') {
+    if (!nextSession || nextSession.user.app_metadata?.role === 'admin') {
       setAccessChecking(false)
       return
     }
@@ -221,6 +238,16 @@ export default function App() {
     })
     return () => { mounted = false; listener.subscription.unsubscribe(); appState.remove() }
   }, [verifyAccountAccess])
+
+  useEffect(() => {
+    if (!session || session.user.app_metadata?.role === 'admin') {
+      setSavedJobIds(new Set())
+      return
+    }
+    let active = true
+    void listSavedVacancyIds().then((ids) => { if (active) setSavedJobIds(ids) }).catch((error) => console.warn('Could not load saved vacancies.', error))
+    return () => { active = false }
+  }, [session?.user.id])
 
   useEffect(() => {
     if (!session) { setJobs([]); return }
@@ -319,9 +346,9 @@ export default function App() {
           : await supabase.auth.signUp({ email: email.trim().toLowerCase(), password, options: { data: { name: fullName.trim() } } })
         if (result.error) throw result.error
         const role = result.data.user?.app_metadata?.role
-        if (authMode === 'signin' && (role === 'admin' || role === 'vacancy_editor' || result.data.user?.app_metadata?.is_admin === true)) {
+        if (authMode === 'signin' && (role === 'admin' || result.data.user?.app_metadata?.is_admin === true)) {
           await supabase.auth.signOut()
-          setStaffPortal(role === 'vacancy_editor' ? 'vacancy' : 'admin')
+          setAdminPortal(true)
           return
         }
         if (authMode === 'signup' && !result.data.session) setAuthError('Check your email to confirm your account, then sign in.')
@@ -403,7 +430,7 @@ export default function App() {
   async function saveProfile() {
     if (!session?.user.id) return
     setProfileBusy(true)
-    const { _sourceData, education, experience, educationEntries = [], workStatus = 'fresher', currentCompany = emptyCompany(), previousCompanies = [], ...fields } = profile
+    const { _sourceData, education: _education, experience: _experience, educationEntries = [], workStatus = 'fresher', currentCompany = emptyCompany(), previousCompanies = [], ...fields } = profile
     const educationValue = educationEntries.filter((entry) => entry.level || entry.course || entry.institution || entry.year).map((entry) => ({
       id: entry.id, degree: entry.level, level: entry.level, field: entry.course, course: entry.course, institution: entry.institution, year: entry.year,
     }))
@@ -482,12 +509,53 @@ export default function App() {
     Alert.alert(confirmed ? 'Company unlocked' : 'Still verifying', confirmed ? 'The company name is now visible. Hiring contact details still require a pass.' : 'The reward has not appeared yet. Reopen this job in a moment; do not watch another video for the same reward.')
   }
 
+  async function toggleSavedJob(job: Vacancy) {
+    const saving = !savedJobIds.has(job.id)
+    try {
+      await setVacancySaved(job.id, saving)
+      setSavedJobIds((current) => {
+        const next = new Set(current)
+        if (saving) next.add(job.id)
+        else next.delete(job.id)
+        return next
+      })
+      Alert.alert(saving ? 'Job saved' : 'Job removed', saving ? 'This vacancy is saved to your account.' : 'This vacancy was removed from saved jobs.')
+    } catch (error) {
+      Alert.alert('Could not update saved jobs', error instanceof Error ? error.message : 'Please try again.')
+    }
+  }
+
   async function openApplications() {
     setPanelBusy(true)
     const { data, error } = await supabase.rpc('list_my_applications')
     setPanelBusy(false)
     if (error) Alert.alert('Applications unavailable', error.message)
     else setApplications(Array.isArray(data) ? data as NativeApplication[] : [])
+  }
+
+  async function openAppliedJob(application: NativeApplication) {
+    const matchJob = (items: Vacancy[]) => items.find((job) => {
+      if (application.jobId) return job.id === application.jobId
+      const sameTitle = job.title.trim().toLowerCase() === application.jobTitle.trim().toLowerCase()
+      const sameCompany = !application.company || !job.company || job.company.trim().toLowerCase() === application.company.trim().toLowerCase()
+      return sameTitle && sameCompany
+    })
+    let match = matchJob(jobs)
+    if (!match) {
+      try {
+        const refreshed = await loadVacancies()
+        setJobs(refreshed)
+        match = matchJob(refreshed)
+      } catch {
+        Alert.alert('Job unavailable', 'Could not load this vacancy right now. Try again shortly.')
+        return
+      }
+    }
+    if (!match) {
+      Alert.alert('Job unavailable', 'This vacancy is no longer active or visible in the job feed.')
+      return
+    }
+    setSelectedJob(match)
   }
 
   async function openRequests() {
@@ -543,19 +611,31 @@ export default function App() {
 
   async function submitSuggestion() {
     if (!session) return
-    if (suggest.title.trim().length < 2 || suggest.company.trim().length < 2 || suggest.city.trim().length < 2 || suggest.hiringName.trim().length < 2 || !/^[6-9]\d{9}$/.test(formatMobile(suggest.phone))) {
-      Alert.alert('Check required details', 'Add the vacancy, company, city, hiring name, and a valid 10-digit mobile number.')
-      return
+    const category = isVacancyCategory(suggest.category) ? suggest.category : VACANCY_CATEGORIES[0]
+    const fields = CATEGORY_FIELDS[category]
+    const values = suggest.values
+    const errors: Record<string, string> = {}
+    for (const field of [...UNIVERSAL_REQUIRED, ...fields.required]) {
+      const value = (values[field.key] ?? '').trim()
+      if (!value) errors[field.key] = `Enter ${field.label.toLowerCase()}.`
+      if (field.key === 'phone' && value && !/^[6-9]\d{9}$/.test(formatMobile(value))) errors.phone = 'Enter a valid 10-digit Indian mobile.'
     }
+    for (const field of [...UNIVERSAL_OPTIONAL, ...fields.optional]) {
+      if (field.kind === 'email' && values[field.key]?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values[field.key].trim())) errors[field.key] = 'Enter a valid email.'
+    }
+    setSuggestErrors(errors)
+    if (Object.keys(errors).length) return
     setSuggestBusy(true)
-    const { error } = await supabase.rpc('submit_vacancy_for_review', { p_fields: {
-      title: suggest.title.trim(), company: suggest.company.trim(), category: suggest.role,
-      rolePosition: suggest.role, location: suggest.city.trim(), hq: suggest.hq.trim(), division: suggest.division.trim(), manager: suggest.hiringName.trim(),
-      contact: formatMobile(suggest.phone), managerEmail: suggest.email.trim(),
-    } })
+    const cleaned = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, key === 'phone' ? formatMobile(value) : value.trim()]))
+    const { error } = await supabase.rpc('submit_public_vacancy', { p_fields: { category, ...cleaned } })
     setSuggestBusy(false)
     if (error) Alert.alert('Could not submit', error.message)
-    else { setSuggestOpen(false); setSuggest({ title: '', company: '', role: 'MR', city: '', hq: '', division: '', hiringName: '', phone: '', email: '' }); Alert.alert('Submitted for review', 'An administrator must approve it before it can appear to job seekers.') }
+    else {
+      setSuggestOpen(false)
+      setSuggest({ category: VACANCY_CATEGORIES[0], values: {} })
+      setSuggestErrors({})
+      Alert.alert('Vacancy published', 'Your vacancy is now live and visible to job seekers.')
+    }
   }
 
   async function startApplication(job: Vacancy, destination: string, channel: 'whatsapp' | 'email', contactName: string) {
@@ -623,8 +703,8 @@ export default function App() {
 
   if (authLoading || accessChecking) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
   if (accountBlocked) return <SafeAreaProvider><ExpoStatusBar style="dark"/><SafeAreaView style={[s.authPage, { padding: 24 }]} edges={['top','bottom','left','right']}><View style={[s.jobCard, { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 14 }]}><Ionicons name="lock-closed" size={38} color={C.brand}/><Text style={s.screenTitle}>Account access restricted</Text><Text style={s.bodyText}>{accountBlocked.reason}</Text><Text style={s.muted}>If you believe this is a mistake, contact MedRep Connect support.</Text><Pressable onPress={() => void Linking.openURL('mailto:akhildivakara@gmail.com?subject=Account%20access%20support')} style={s.primaryButton}><Text style={s.primaryButtonText}>Contact support</Text></Pressable><Pressable onPress={() => { accountBlockedRef.current = false; setAccountBlocked(null); setSession(null); void supabase.auth.signOut({ scope: 'local' }) }} style={{ alignItems: 'center', paddingVertical: 12, borderWidth: 1, borderColor: C.line, borderRadius: 13 }}><Text style={{ color: C.ink, fontWeight: '800' }}>Sign out</Text></Pressable></View></SafeAreaView></SafeAreaProvider>
-  if (staffPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><StaffPortal kind={staffPortal} onClose={() => setStaffPortal(null)}/></SafeAreaProvider>
-  if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenStaff={setStaffPortal} /></SafeAreaProvider>
+  if (adminPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><AdminPortal onClose={() => setAdminPortal(false)}/></SafeAreaProvider>
+  if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenAdmin={() => setAdminPortal(true)} /></SafeAreaProvider>
 
   return <SafeAreaProvider>
     <ExpoStatusBar style="dark" />
@@ -639,9 +719,11 @@ export default function App() {
       </View>
       <View style={[s.content, { maxWidth: contentMax }]}>
         {accountPanel === 'notifications' && <NotificationsScreen rows={notifications} loading={panelBusy} onRefresh={() => void openNotifications()} />}
-        {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, jobsLoading, jobsError, refreshing, search, setSearch, jobFilters, setJobFilters, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
-        {accountPanel === 'main' && tab === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} />}
-        {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} onProfile={() => setAccountPanel('profile')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onSignOut={() => { void supabase.auth.signOut() }} />}
+        {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, savedJobIds, onToggleSaved: toggleSavedJob, jobsLoading, jobsError, refreshing, search, setSearch, jobFilters, setJobFilters, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
+        {accountPanel === 'main' && tab === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} onOpenJob={(application) => { void openAppliedJob(application) }} />}
+        {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} onProfile={() => setAccountPanel('profile')} onMyVacancies={() => setAccountPanel('myVacancies')} onSavedJobs={() => setAccountPanel('savedJobs')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onSignOut={() => { void supabase.auth.signOut() }} />}
+        {accountPanel === 'myVacancies' && tab === 'account' && <MyPostedVacanciesScreen onChanged={() => { void refreshJobs() }} />}
+        {accountPanel === 'savedJobs' && tab === 'account' && <SavedJobsPanel jobs={jobs} savedJobIds={savedJobIds} onToggleSaved={toggleSavedJob} onSelect={setSelectedJob} />}
         {accountPanel === 'profile' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
         {accountPanel === 'support' && tab === 'account' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
         {accountPanel === 'plans' && tab === 'account' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
@@ -650,14 +732,14 @@ export default function App() {
       <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id); if (item.id === 'applications') void openApplications() }} style={s.tabItem}><Ionicons name={item.icon} size={20} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
     </SafeAreaView>
     <JobSheet job={selectedJob} onClose={() => setSelectedJob(null)} onApply={startApplication} onWatchAd={watchCompanyAd} adBusy={Boolean(selectedJob && rewardBusyJobId === selectedJob.id)} onViewPlans={() => { setSelectedJob(null); setTab('account'); setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onUnlockSingle={buySingleJobAccess} singleUnlockBusy={Boolean(selectedJob && singleUnlockBusyId === selectedJob.id)} />
-    <SuggestionSheet open={suggestOpen} data={suggest} setData={setSuggest} busy={suggestBusy} onClose={() => setSuggestOpen(false)} onSubmit={submitSuggestion} />
+    <SuggestionSheet open={suggestOpen} data={suggest} setData={setSuggest} errors={suggestErrors} busy={suggestBusy} onClose={() => setSuggestOpen(false)} onSubmit={submitSuggestion} />
   </SafeAreaProvider>
 }
 
 function AuthScreen(props: {
   authMode: AuthMode; setAuthMode: (value: AuthMode) => void; email: string; setEmail: (value: string) => void;
   password: string; setPassword: (value: string) => void; fullName: string; setFullName: (value: string) => void;
-  authBusy: boolean; authError: string; submitAuth: () => void; onOpenStaff: (kind: 'admin' | 'vacancy') => void
+  authBusy: boolean; authError: string; submitAuth: () => void; onOpenAdmin: () => void
 }) {
   const logoTapCount = useRef(0)
   const logoTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -674,14 +756,16 @@ function AuthScreen(props: {
     if (logoTapCount.current >= 5) {
       logoTapCount.current = 0
       logoTapTimer.current = null
-      props.onOpenStaff('admin')
+      props.onOpenAdmin()
       return
     }
-    logoTapTimer.current = setTimeout(() => { logoTapCount.current = 0; logoTapTimer.current = null }, 2500)
+    // Give mobile users enough time to make five deliberate taps without
+    // the hidden admin gesture timing out between taps.
+    logoTapTimer.current = setTimeout(() => { logoTapCount.current = 0; logoTapTimer.current = null }, 5000)
   }
   return <SafeAreaView style={s.authPage} edges={['top','bottom','left','right']}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.authWrap}>
     <ScrollView contentContainerStyle={s.authScroll} keyboardShouldPersistTaps="handled">
-      <View style={s.authHero}><Pressable onPress={onLogoTap} accessibilityRole="button" accessibilityLabel="MedRep Connect Pro logo"><Image source={require('./assets/icon.png')} style={s.heroLogo} accessibilityLabel="MedRep Connect Pro logo" /></Pressable><Text style={s.heroTitle}>A better way to move your pharma career forward.</Text><Text style={s.heroText}>Discover trusted opportunities, connect with hiring teams and keep your profile ready to apply.</Text></View>
+      <View style={s.authHero}><Pressable onPress={onLogoTap} hitSlop={18} pressRetentionOffset={18} accessibilityRole="button" accessibilityLabel="MedRep Connect Pro logo"><Image source={require('./assets/icon.png')} style={s.heroLogo} accessibilityLabel="MedRep Connect Pro logo" /></Pressable><Text style={s.heroTitle}>MedRep Connect Pro</Text><Text style={s.heroText}>Discover trusted opportunities, connect with hiring teams and keep your profile ready to apply.</Text></View>
       <View style={s.authCard}>{props.authMode !== 'reset' ? <View style={s.authToggle}><Pressable onPress={() => props.setAuthMode('signin')} style={[s.toggleItem, props.authMode === 'signin' && s.toggleActive]}><Text style={[s.toggleText, props.authMode === 'signin' && s.toggleTextActive]}>Sign in</Text></Pressable><Pressable onPress={() => props.setAuthMode('signup')} style={[s.toggleItem, props.authMode === 'signup' && s.toggleActive]}><Text style={[s.toggleText, props.authMode === 'signup' && s.toggleTextActive]}>Create account</Text></Pressable></View> : <Text style={s.cardTitle}>Reset your password</Text>}
         {props.authMode === 'signup' && <Field label="Your name" value={props.fullName} onChangeText={props.setFullName} placeholder="Full name" />}
         <Field label="Email address" value={props.email} onChangeText={props.setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
@@ -689,15 +773,16 @@ function AuthScreen(props: {
         {props.authError ? <Text style={s.errorText}>{props.authError}</Text> : null}
         <PrimaryButton title={props.authBusy ? 'Please wait…' : props.authMode === 'signin' ? 'Sign in' : props.authMode === 'signup' ? 'Create account' : 'Send reset link'} onPress={props.submitAuth} disabled={props.authBusy} />
         {props.authMode === 'signin' ? <Pressable onPress={() => props.setAuthMode('reset')}><Text style={s.linkText}>Forgot password?</Text></Pressable> : <Pressable onPress={() => props.setAuthMode('signin')}><Text style={s.linkText}>Back to sign in</Text></Pressable>}
-        <Text style={s.smallCenter}>Your profile and application history stay linked to your account.</Text><Pressable onPress={()=>props.onOpenStaff('vacancy')}><Text style={s.linkText}>Vacancy team sign in</Text></Pressable>
+        <Text style={s.smallCenter}>Your profile and application history stay linked to your account.</Text>
       </View>
       <Text style={s.authFoot}>MEDREP CONNECT PRO  ·  JOBS THAT MOVE YOU FORWARD</Text>
+      <Text style={[s.smallCenter, { marginTop: -8 }]}>Founded by M DIVAKAR REDDY</Text>
     </ScrollView>
   </KeyboardAvoidingView></SafeAreaView>
 }
 
 function JobsScreen(props: {
-  tab: TabKey; jobs: Vacancy[]; visibleJobs: Vacancy[]; jobsLoading: boolean; jobsError: string; refreshing: boolean; search: string; setSearch: (v: string) => void;
+  tab: TabKey; jobs: Vacancy[]; visibleJobs: Vacancy[]; savedJobIds: ReadonlySet<string>; onToggleSaved: (job: Vacancy) => void; jobsLoading: boolean; jobsError: string; refreshing: boolean; search: string; setSearch: (v: string) => void;
   jobFilters: JobFilterSelection; setJobFilters: React.Dispatch<React.SetStateAction<JobFilterSelection>>; setRefreshing: (v: boolean) => void; refreshJobs: () => void; onSelect: (job: Vacancy) => void
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -712,33 +797,42 @@ function JobsScreen(props: {
       <Pressable onPress={openFilters} accessibilityRole="button" accessibilityLabel="Open job filters" style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: C.brand, backgroundColor: C.white }}><Ionicons name="options-outline" size={17} color={C.brand}/><Text style={{ color: C.brand, fontSize: 12, fontWeight: '800' }}>Filter</Text></Pressable>
     </View>
     <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0, height: 48 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: 2 }}>
-      {JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={props.jobFilters.category === item.label} onPress={() => props.setJobFilters((current) => ({ ...current, category: item.label }))} />)}
+      {JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={item.label === 'All' ? props.jobFilters.category.length === 0 : props.jobFilters.category.includes(item.label)} onPress={() => props.setJobFilters((current) => ({ ...current, category: item.label === 'All' ? [] : current.category.includes(item.label) ? current.category.filter((value) => value !== item.label) : [...current.category, item.label] }))} />)}
     </ScrollView>
     {props.jobsLoading && !props.jobs.length ? <View style={s.center}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Loading verified vacancies…</Text></View> : null}
     {props.jobsError ? <View style={s.errorCard}><Ionicons name="cloud-offline-outline" size={24} color={C.red} /><Text style={s.errorTitle}>Couldn’t load vacancies</Text><Text style={s.muted}>{props.jobsError}</Text><PrimaryButton title="Try again" onPress={props.refreshJobs} /></View> : null}
     {!props.jobsLoading && !props.jobsError && props.visibleJobs.length === 0 ? <View style={s.empty}><View style={s.emptyIcon}><Ionicons name="briefcase-outline" size={26} color={C.brand} /></View><Text style={s.emptyTitle}>No matching vacancies yet</Text><Text style={s.muted}>Try changing filters or refresh the live feed.</Text><Pressable onPress={props.refreshJobs} style={s.textLink}><Text style={s.linkText}>Refresh vacancies</Text></Pressable></View> : null}
-    <FlatList style={{ flex: 1, minHeight: 0 }} data={props.visibleJobs} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} refreshControl={<RefreshControl refreshing={props.refreshing} onRefresh={() => { props.setRefreshing(true); props.refreshJobs() }} tintColor={C.brand} />} renderItem={({ item }) => <JobCard job={item} onPress={() => props.onSelect(item)} />} />
+    <FlatList style={{ flex: 1, minHeight: 0 }} data={props.visibleJobs} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} refreshControl={<RefreshControl refreshing={props.refreshing} onRefresh={() => { props.setRefreshing(true); props.refreshJobs() }} tintColor={C.brand} />} renderItem={({ item }) => <JobCard job={item} saved={props.savedJobIds.has(item.id)} onToggleSaved={props.onToggleSaved} onPress={() => props.onSelect(item)} />} />
     <JobFiltersSheet visible={filtersOpen} jobs={props.jobs} value={draftFilters} onChange={setDraftFilters} onClose={() => setFiltersOpen(false)} onApply={applyFilters} onReset={resetFilters} />
   </View>
 }
 
 function JobFiltersSheet({ visible, jobs, value, onChange, onClose, onApply, onReset }: { visible: boolean; jobs: Vacancy[]; value: JobFilterSelection; onChange: React.Dispatch<React.SetStateAction<JobFilterSelection>>; onClose: () => void; onApply: () => void; onReset: () => void }) {
   const insets = useSafeAreaInsets()
-  const hqOptions = [...new Set(jobs.map((job) => job.hq?.trim()).filter((hq): hq is string => Boolean(hq)))].sort((a, b) => a.localeCompare(b))
+  const hqOptions = [...new Set(jobs.flatMap((job) => (job.hq ?? '').split(/\r?\n/).map((hq) => hq.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b))
   const update = <K extends keyof JobFilterSelection>(key: K, next: JobFilterSelection[K]) => onChange((current) => ({ ...current, [key]: next }))
   const experienceOptions: JobFilterSelection['experienceLevel'][] = ['Any', 'Fresher', 'Experienced']
-  const jobTypes: JobFilterSelection['jobType'][] = ['Any', 'Full-time', 'Part-time', 'Contract', 'Internship']
+  const jobTypes = JOB_TYPE_OPTIONS
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
     <View style={s.modalShade}>
       <View style={[s.sheet, { maxHeight: '90%', paddingBottom: Math.max(14, insets.bottom + 10) }]}>
         <View style={s.sheetHandle}/>
         <View style={s.sheetHeader}><View style={{ flex: 1 }}><Text style={s.sheetTitle}>Job filters</Text><Text style={s.screenSub}>Choose the details you want to see</Text></View><Pressable onPress={onClose} accessibilityLabel="Close filters" style={s.iconButton}><Ionicons name="close" size={20} color={C.ink}/></Pressable></View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 15, paddingBottom: 12 }}>
-          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Category</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{JOB_CATEGORY_FILTERS.map((item, index) => <FilterChip key={`${item.label}-${index}`} label={item.label} active={value.category === item.label} onPress={() => update('category', item.label)}/>)}</View></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Category</Text><View style={{ gap: 7 }}>{JOB_CATEGORY_FILTERS.filter((item) => item.label !== 'All').map((item) => {
+            const checked = value.category.includes(item.label)
+            return <Pressable key={item.label} accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => update('category', checked ? value.category.filter((category) => category !== item.label) : [...value.category, item.label])} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 10, borderWidth: 1, borderColor: checked ? C.brand : C.line, backgroundColor: checked ? C.pale : C.white, paddingHorizontal: 10 }}><View style={{ width: 19, height: 19, borderRadius: 5, borderWidth: 1.5, borderColor: checked ? C.brand : '#94a3b8', backgroundColor: checked ? C.brand : C.white, alignItems: 'center', justifyContent: 'center' }}>{checked ? <Ionicons name="checkmark" size={14} color={C.white}/> : null}</View><Text style={{ color: C.ink, fontSize: 12, fontWeight: '700' }}>{item.label}</Text></Pressable>
+          })}</View></View>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Location</Text><TextInput value={value.location} onChangeText={(text) => update('location', text)} placeholder="Any city" placeholderTextColor="#94a3b8" style={s.input}/></View>
-          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>HQ / Headquarter</Text>{hqOptions.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><FilterChip label="Any HQ" active={!value.hq} onPress={() => update('hq', '')}/>{hqOptions.map((hq) => <FilterChip key={hq} label={hq} active={value.hq === hq} onPress={() => update('hq', hq)}/>)}</View> : <Text style={s.muted}>HQ filters will appear when active listings include HQ details.</Text>}</View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>HQ / Headquarter</Text>{hqOptions.length ? <View style={{ gap: 7 }}>{hqOptions.map((hq) => {
+            const checked = value.hq.includes(hq)
+            return <Pressable key={hq} accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => update('hq', checked ? value.hq.filter((item) => item !== hq) : [...value.hq, hq])} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 10, borderWidth: 1, borderColor: checked ? C.brand : C.line, backgroundColor: checked ? C.pale : C.white, paddingHorizontal: 10 }}><View style={{ width: 19, height: 19, borderRadius: 5, borderWidth: 1.5, borderColor: checked ? C.brand : '#94a3b8', backgroundColor: checked ? C.brand : C.white, alignItems: 'center', justifyContent: 'center' }}>{checked ? <Ionicons name="checkmark" size={14} color={C.white}/> : null}</View><Text style={{ color: C.ink, fontSize: 12, fontWeight: '700' }}>{hq}</Text></Pressable>
+          })}</View> : <Text style={s.muted}>HQ filters will appear when active listings include HQ details.</Text>}</View>
           <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Experience level</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{experienceOptions.map((item) => <FilterChip key={item} label={item} active={value.experienceLevel === item} onPress={() => update('experienceLevel', item)}/>)}</View></View>
-          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Job type</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{jobTypes.map((item) => <FilterChip key={item} label={item} active={value.jobType === item} onPress={() => update('jobType', item)}/>)}</View></View>
+          <View style={{ gap: 8 }}><Text style={s.fieldLabel}>Job type</Text><View style={{ gap: 7 }}>{jobTypes.map((item) => {
+            const checked = value.jobType.includes(item)
+            return <Pressable key={item} accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => update('jobType', checked ? value.jobType.filter((type) => type !== item) : [...value.jobType, item])} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 10, borderWidth: 1, borderColor: checked ? C.brand : C.line, backgroundColor: checked ? C.pale : C.white, paddingHorizontal: 10 }}><View style={{ width: 19, height: 19, borderRadius: 5, borderWidth: 1.5, borderColor: checked ? C.brand : '#94a3b8', backgroundColor: checked ? C.brand : C.white, alignItems: 'center', justifyContent: 'center' }}>{checked ? <Ionicons name="checkmark" size={14} color={C.white}/> : null}</View><Text style={{ color: C.ink, fontSize: 12, fontWeight: '700' }}>{item}</Text></Pressable>
+          })}</View></View>
         </ScrollView>
         <View style={{ flexDirection: 'row', gap: 9, paddingTop: 10 }}>
           <Pressable onPress={onReset} style={{ flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.white }}><Text style={{ color: C.ink, fontSize: 13, fontWeight: '800' }}>Reset</Text></Pressable>
@@ -754,20 +848,31 @@ function formatPostedDate(timestamp?: number): string {
   return new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-function JobCard({ job, onPress }: { job: Vacancy; onPress: () => void }) {
-  const companyVisible = Boolean(job.company)
-  return <Pressable onPress={onPress} style={({ pressed }) => [s.jobCard, pressed && { transform: [{ scale: 0.995 }], opacity: 0.96 }]}>
-    <View style={s.jobTop}><View style={s.companyMark}><Text style={s.companyMarkText}>{companyVisible ? job.company.slice(0, 1).toUpperCase() : <Ionicons name="lock-closed" size={15} color={C.brand} />}</Text></View><View style={{ flex: 1 }}><Text style={s.jobTitle} numberOfLines={2}>{job.title}</Text><Text style={s.companyText} numberOfLines={1}>{companyVisible ? job.company : 'Company confidential'}</Text><Text style={s.postedDate}>Posted {formatPostedDate(job.postedAt)}</Text></View>{job.pinned ? <View style={s.priorityBadge}><Ionicons name="star" size={12} color="#a76800" /><Text style={s.priorityText}>PRIORITY</Text></View> : null}</View>
-    <View style={s.chipRow}><Tag icon="briefcase-outline" label={job.rolePosition || job.category} /><Tag icon="location-outline" label={job.location} /><Tag icon="business-outline" label={`HQ ${job.hq?.trim() || 'Not specified'}`} />{job.experience ? <Tag icon="time-outline" label={job.experience} /> : null}</View>
-    <View style={s.jobBottom}><View><Text style={s.caption}>SALARY</Text><Text style={s.jobSalary}>{job.salary || 'As per company standards'}</Text></View><View style={s.viewButton}><Text style={s.viewButtonText}>View details</Text><Ionicons name="arrow-forward" size={14} color={C.brand} /></View></View>
-  </Pressable>
+function JobCard({ job, onPress, saved = false, onToggleSaved }: { job: Vacancy; onPress: () => void; saved?: boolean; onToggleSaved: (job: Vacancy) => void }) {
+  const companyRelevant = vacancyHasCompanyField(job)
+  const companyVisible = companyRelevant && Boolean(job.company)
+  const shareText = `${job.title} · ${job.location} · View via MedRep Connect Pro`
+  return <View style={s.jobCard}>
+    <View style={{ position: 'relative' }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`View job details for ${job.title}`} onPress={onPress} style={({ pressed }) => [pressed && { transform: [{ scale: 0.995 }], opacity: 0.96 }]}>
+      <View style={[s.jobTop, { paddingRight: 84 }]}><View style={s.companyMark}>{companyVisible ? <Text style={s.companyMarkText}>{job.company.slice(0, 1).toUpperCase()}</Text> : <Ionicons name={companyRelevant?'lock-closed':'briefcase-outline'} size={15} color={C.brand} />}</View><View style={{ flex: 1 }}><Text style={s.jobTitle} numberOfLines={2}>{job.title}</Text>{companyRelevant?<Text accessibilityLabel={companyVisible ? job.company : 'Company details locked'} style={[s.companyText,!companyVisible&&s.blurredCompany]} numberOfLines={1}>{companyVisible ? job.company : 'Confidential company'}</Text>:null}<Text style={s.postedDate}>Posted {formatPostedDate(job.postedAt)}</Text></View></View>
+      <View style={s.chipRow}><Tag icon="briefcase-outline" label={job.rolePosition || job.category} />{job.pinned ? <Tag icon="star" label="PRIORITY" /> : null}{job.location?.trim()?<Tag icon="location-outline" label={job.location} />:null}{job.hq?.trim()?<Tag icon="business-outline" label={`HQ ${job.hq.trim()}`} />:null}{job.experience?.trim() ? <Tag icon="time-outline" label={job.experience} /> : null}{visibleCategoryFields(job).slice(0,2).map((field)=><Tag key={field.label} icon="information-circle-outline" label={`${field.label}: ${field.value}`}/>)}</View>
+      <View style={s.jobBottom}>{job.salary?.trim()?<View><Text style={s.caption}>SALARY</Text><Text style={s.jobSalary}>{job.salary}</Text></View>:<View/>}<View style={s.viewButton}><Text style={s.viewButtonText}>View details</Text><Ionicons name="arrow-forward" size={14} color={C.brand} /></View></View>
+    </Pressable>
+    <View style={{ position: 'absolute', top: 0, right: 0, flexDirection: 'row', gap: 7 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Share ${job.title}`} onPress={() => { void Share.share({ title: job.title, message: shareText }).catch(() => Alert.alert('Sharing unavailable', 'Try sharing this vacancy again from your device.')) }} style={s.iconButton}><Ionicons name="share-social-outline" size={17} color={C.brand} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={saved ? `Remove ${job.title} from saved jobs` : `Save ${job.title}`} accessibilityState={{ selected: saved }} onPress={() => onToggleSaved(job)} style={[s.iconButton, saved && { backgroundColor: C.pale }]}><Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={17} color={saved ? C.brand : C.muted} /></Pressable>
+    </View>
+    </View>
+  </View>
 }
 
 function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, onUnlockSingle, singleUnlockBusy }: { job: Vacancy | null; onClose: () => void; onApply: (job: Vacancy, to: string, channel: 'email'|'whatsapp', name: string) => void; onWatchAd: (job: Vacancy) => void; adBusy: boolean; onViewPlans: () => void; onUnlockSingle: (job: Vacancy) => void; singleUnlockBusy: boolean }) {
   const insets = useSafeAreaInsets()
   const unlocked = Boolean(job && isContactUnlocked(job))
+  const companyRelevant = Boolean(job && vacancyHasCompanyField(job))
   const phoneOptions = job ? [
-    ...(job.contact ? [{ name: job.manager || 'Hiring contact', phone: job.contact }] : []),
+    ...((job.cleanedPhone || job.contact) ? [{ name: job.manager || 'Hiring contact', phone: job.cleanedPhone || job.contact || '' }] : []),
     ...(job.managerAltPhone ? [{ name: 'Alternate contact', phone: job.managerAltPhone }] : []),
     ...(job.hiringContacts ?? []).map((contact) => ({ name: contact.name, phone: contact.phone })),
   ].filter((item) => whatsappNumber(item.phone)) : []
@@ -777,13 +882,13 @@ function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, onUnl
   ] : []
   return <Modal visible={Boolean(job)} animationType="slide" transparent onRequestClose={onClose}>
     <View style={s.modalShade}><View style={[s.sheet,{paddingBottom:Math.max(18,insets.bottom+10)}]}>
-      <View style={s.sheetHandle} /><View style={s.sheetHeader}><Text style={s.sheetTitle} numberOfLines={2}>{job?.title}</Text>{job ? <Pressable onPress={()=>void Share.share({title:job.title,message:`${job.title} at ${job.company || 'a confidential company'} · ${job.location} · View via MedRep Connect Pro`})} style={s.iconButton}><Ionicons name="share-social-outline" size={18} color={C.brand}/></Pressable>:null}<Pressable onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
+      <View style={s.sheetHandle} /><View style={s.sheetHeader}><Text style={s.sheetTitle} numberOfLines={2}>{job?.title}</Text>{job ? <Pressable onPress={()=>void Share.share({title:job.title,message:`${job.title} · ${job.location} · View via MedRep Connect Pro`})} style={s.iconButton}><Ionicons name="share-social-outline" size={18} color={C.brand}/></Pressable>:null}<Pressable onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
       {job ? <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24, gap: 14 }}>
-        <View style={s.sheetHero}><View style={s.companyMarkLarge}>{job.company ? <Text style={s.companyMarkLargeText}>{job.company.slice(0, 2).toUpperCase()}</Text> : <Ionicons name="lock-closed" size={20} color={C.brand} />}</View><View style={{ flex: 1 }}><Text style={s.sheetCompany}>{job.company || 'Company confidential'}</Text><Text style={s.muted}>{job.location} · {job.rolePosition || job.category}</Text></View></View>
-        <View style={s.detailGrid}>{[["Posted",formatPostedDate(job.postedAt)],["Experience",job.experience],["Qualification",job.qualification],["Age limit",job.ageLimit],["Vacancies",job.vacancyCount],["Salary",job.salary],...(job.hq ? [['HQ',job.hq]] : []),...(job.division ? [['Division',job.division]] : [])].filter(([,value])=>value).map(([label,value])=><View key={label} style={s.detailCell}><Text style={s.caption}>{label?.toUpperCase()}</Text><Text style={s.detailValue}>{value}</Text></View>)}</View>
-        <View style={s.descriptionCard}><Text style={s.cardTitle}>About this role</Text><Text style={s.bodyText}>{job.description || 'Contact the hiring team to learn more about this opportunity.'}</Text></View>
-        <View style={s.descriptionCard}><Text style={s.cardTitle}>Hiring contacts</Text>{!unlocked ? <><Text style={s.bodyText}>Contact names, phone numbers and emails are private. A rewarded video can reveal only the company name; full hiring contacts require verified access.</Text>{job && !job.company && !job.companyUnlocked ? <PrimaryButton title={adBusy?'Loading or verifying video…':'Watch video to reveal company name'} onPress={()=>onWatchAd(job)} disabled={adBusy}/> : null}{job?<PrimaryButton title={singleUnlockBusy?'Verifying payment…':'Unlock this job · ₹5 / 24 hours'} onPress={()=>onUnlockSingle(job)} disabled={singleUnlockBusy}/>:null}<PrimaryButton title="View passes & access" onPress={onViewPlans} /></> : <>
-          {job.manager && <View style={s.contactLine}><Text style={s.contactName}>{job.manager}{job.managerDesignation ? ` · ${job.managerDesignation}` : ''}</Text>{job.contact ? <Text style={s.contactDetail}>+91 {formatMobile(job.contact)}</Text> : null}</View>}
+        <View style={s.sheetHero}><View style={s.companyMarkLarge}>{companyRelevant && job.company ? <Text style={s.companyMarkLargeText}>{job.company.slice(0, 2).toUpperCase()}</Text> : companyRelevant ? <Ionicons name="lock-closed" size={20} color={C.brand} /> : <Ionicons name="briefcase-outline" size={20} color={C.brand} />}</View><View style={{ flex: 1 }}><Text accessibilityLabel={companyRelevant && !job.company ? 'Company details locked' : undefined} style={[s.sheetCompany,companyRelevant && !job.company && s.blurredCompany]}>{companyRelevant ? (job.company || 'Confidential company') : (job.rolePosition || job.category)}</Text><Text style={s.muted}>{job.location} · {job.rolePosition || job.category}</Text></View></View>
+        <View style={s.detailGrid}>{[["Posted",formatPostedDate(job.postedAt)],["Experience",job.experience],["Qualification",job.qualification],["Age limit",job.ageLimit],["Vacancies",job.vacancyCount],["Salary",job.salary],...visibleCategoryFields(job).map((field)=>[field.label,field.value])].filter(([,value])=>value).map(([label,value])=><View key={label} style={s.detailCell}><Text style={s.caption}>{String(label).toUpperCase()}</Text><Text style={s.detailValue}>{String(value)}</Text></View>)}</View>
+        {job.description?.trim()?<View style={s.descriptionCard}><Text style={s.cardTitle}>About this role</Text><Text style={s.bodyText}>{job.description}</Text></View>:null}
+        <View style={s.descriptionCard}><Text style={s.cardTitle}>Hiring contacts</Text>{!unlocked ? <><Text style={s.bodyText}>Contact names, phone numbers and emails are private. The blurred examples below are placeholders; a rewarded video can reveal only the company name.</Text><View style={s.contactLine}><Text style={s.contactName}>Hiring contact</Text><Text accessibilityLabel="Contact name hidden" style={[s.contactDetail,s.blurredCompany]}>Contact name</Text><Text accessibilityLabel="Contact number hidden" style={[s.contactDetail,s.blurredCompany]}>+91 98 7654 3210</Text><Text accessibilityLabel="Email hidden" style={[s.contactDetail,s.blurredCompany]}>contact@example.com</Text></View>{companyRelevant && job && !job.company && !job.companyUnlocked ? <PrimaryButton title={adBusy?'Loading or verifying video…':'Watch video to reveal company name'} onPress={()=>onWatchAd(job)} disabled={adBusy}/> : null}{job?<PrimaryButton title={singleUnlockBusy?'Verifying payment…':'Unlock this job · ₹5 / 24 hours'} onPress={()=>onUnlockSingle(job)} disabled={singleUnlockBusy}/>:null}<PrimaryButton title="View passes & access" onPress={onViewPlans} /></> : <>
+          {job.manager && <View style={s.contactLine}><Text style={s.contactName}>{job.manager}{job.managerDesignation ? ` · ${job.managerDesignation}` : ''}</Text>{job.contact ? <Text style={s.contactDetail}>+91 {formatMobile(job.contact)}</Text> : null}{job.managerEmail ? <Text style={s.contactDetail}>{job.managerEmail}</Text> : null}</View>}
           {job.managerAltPhone ? <View style={s.contactLine}><Text style={s.contactName}>Alternate contact</Text><Text style={s.contactDetail}>+91 {formatMobile(job.managerAltPhone)}</Text></View> : null}
           {job.hiringContacts?.map((c, index) => <View key={`${c.phone}-${index}`} style={s.contactLine}><Text style={s.contactName}>{c.name}{c.designation ? ` · ${c.designation}` : ''}</Text><Text style={s.contactDetail}>+91 {formatMobile(c.phone)}</Text>{c.email ? <Text style={s.contactDetail}>{c.email}</Text> : null}</View>)}
           {phoneOptions.map((item,index)=>{const destination=whatsappNumber(item.phone); return destination ? <Pressable key={`${item.phone}-${index}`} onPress={()=>onApply(job,destination,'whatsapp',item.name)} style={s.applyContact}><Ionicons name="logo-whatsapp" size={19} color="#11865a"/><View style={{flex:1}}><Text style={s.applyContactTitle}>WhatsApp · {item.name}</Text><Text style={s.applyContactSub}>+91 {formatMobile(item.phone)}</Text></View><Ionicons name="open-outline" size={18} color={C.green}/></Pressable>:null})}
@@ -902,8 +1007,13 @@ function PlansScreen({ plans, loading, error, entitlementError, userId, subscrib
   return <ScrollView contentContainerStyle={{gap:12,paddingBottom:28}}><View><Text style={s.screenTitle}>Passes & pricing</Text><Text style={s.screenSub}>Unlock contact details with verified access.</Text></View>{loading ? <ActivityIndicator color={C.brand}/> : null}{error ? <Text style={s.errorText}>{error}</Text> : null}{entitlementError ? <Text style={s.errorText}>Pass status could not be synced: {entitlementError}</Text> : null}{subscribedUntil?<View style={s.planNote}><Ionicons name="checkmark-circle" size={20} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>Your pass is active until {new Date(subscribedUntil).toLocaleString('en-IN')}.</Text></View>:null}<View style={s.planNote}><Ionicons name="shield-checkmark-outline" size={20} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>Pass status and contact visibility are verified by the server. Ad unlocks only reveal a company name.</Text></View>{plans.map((plan)=><View key={plan.id} style={s.planCardMobile}><View style={s.planHeadingRow}><View style={{flex:1,minWidth:0}}><Text style={s.planTitle}>{plan.title}</Text><Text style={s.planDesc}>{plan.tagline || `${plan.days} days of full contact access`}</Text></View><Text style={s.planPrice}>₹{Math.round(plan.amount_paise/100)}</Text></View><Text style={s.planDuration}>{plan.days} days · full hiring-contact access while active</Text><PlanCheckout plan={plan} userId={userId} onActivated={onActivated}/></View>)}{!loading&&plans.length===0?<View style={s.empty}><Text style={s.emptyTitle}>{error ? 'Plans unavailable' : 'No plans are available'}</Text><Text style={s.muted}>{error || 'Check back soon for available passes.'}</Text></View>:null}</ScrollView>
 }
 
-function ApplicationsPanel({ rows, loading, onRefresh }: { rows: NativeApplication[]; loading: boolean; onRefresh: () => void }) {
-  return <ScrollView contentContainerStyle={{gap:12,paddingBottom:24}}><View style={s.titleRow}><View><Text style={s.screenTitle}>My applications</Text><Text style={s.screenSub}>Application history linked to your account</Text></View><Pressable onPress={onRefresh} style={s.iconButton}><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View>{loading?<ActivityIndicator color={C.brand}/>:null}{!loading&&rows.length===0?<View style={s.empty}><Ionicons name="document-text-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>No applications yet</Text><Text style={s.muted}>Open a vacancy and choose a hiring contact to apply.</Text></View>:rows.map((row)=><View key={row.id} style={s.jobCard}><Text style={s.jobTitle}>{row.jobTitle}</Text><Text style={s.bodyText}>{row.company||'Company confidential'} · {row.channel||'Application'}</Text><Text style={s.muted}>To {row.manager||row.to||'Hiring contact'}{row.to?` · ${row.to}`:''}</Text><Text style={s.caption}>{row.sentAt?new Date(row.sentAt).toLocaleString('en-IN'):'Sent'}</Text></View>)}</ScrollView>
+function SavedJobsPanel({ jobs, savedJobIds, onToggleSaved, onSelect }: { jobs: Vacancy[]; savedJobIds: ReadonlySet<string>; onToggleSaved: (job: Vacancy) => void; onSelect: (job: Vacancy) => void }) {
+  const rows = jobs.filter((job) => savedJobIds.has(job.id))
+  return <View style={{ flex: 1, minHeight: 0, gap: 10 }}><View style={s.titleRow}><View><Text style={s.screenTitle}>Saved jobs</Text><Text style={s.screenSub}>{rows.length} saved job{rows.length === 1 ? '' : 's'}</Text></View></View>{rows.length === 0 ? <View style={s.empty}><Ionicons name="bookmark-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>No saved jobs yet</Text><Text style={s.muted}>Tap the bookmark on any vacancy to keep it here.</Text></View> : <FlatList data={rows} keyExtractor={(job) => job.id} contentContainerStyle={{ gap: 12, paddingBottom: 18 }} renderItem={({ item }) => <JobCard job={item} saved onToggleSaved={onToggleSaved} onPress={() => onSelect(item)}/>} />}</View>
+}
+
+function ApplicationsPanel({ rows, loading, onRefresh, onOpenJob }: { rows: NativeApplication[]; loading: boolean; onRefresh: () => void; onOpenJob: (application: NativeApplication) => void }) {
+  return <ScrollView contentContainerStyle={{gap:12,paddingBottom:24}}><View style={s.titleRow}><View><Text style={s.screenTitle}>My applications</Text><Text style={s.screenSub}>Application history linked to your account</Text></View><Pressable onPress={onRefresh} style={s.iconButton}><Ionicons name="refresh" size={18} color={C.ink}/></Pressable></View>{loading?<ActivityIndicator color={C.brand}/>:null}{!loading&&rows.length===0?<View style={s.empty}><Ionicons name="document-text-outline" size={28} color={C.brand}/><Text style={s.emptyTitle}>No applications yet</Text><Text style={s.muted}>Open a vacancy and choose a hiring contact to apply.</Text></View>:rows.map((row)=><Pressable key={row.id} accessibilityRole="button" accessibilityLabel={`View job details for ${row.jobTitle}`} onPress={()=>onOpenJob(row)} style={({pressed})=>[s.jobCard,pressed&&{opacity:.78}]}><View style={{flexDirection:'row',alignItems:'flex-start',gap:10}}><View style={{flex:1,gap:5}}><Text style={s.jobTitle}>{row.jobTitle}</Text><Text style={s.bodyText}>{row.company||'Company confidential'} · {row.channel||'Application'}</Text><Text style={s.muted}>To {row.manager||row.to||'Hiring contact'}{row.to?` · ${row.to}`:''}</Text><Text style={s.caption}>{row.sentAt?new Date(row.sentAt).toLocaleString('en-IN'):'Sent'}</Text><Text style={{fontSize:11,fontWeight:'800',color:C.brand}}>View job details →</Text></View><Ionicons name="chevron-forward" size={18} color={C.brand}/></View></Pressable>)}</ScrollView>
 }
 
 function SupportScreen({ rows, loading, onRefresh, onCreate }: { rows: NativeRequest[]; loading: boolean; onRefresh: () => void; onCreate: (subject: string, category: string, message: string) => Promise<boolean> }) {
@@ -937,15 +1047,41 @@ function NotificationsScreen({ rows, loading, onRefresh }: { rows: Array<{id:str
 
 function InfoScreen({ title, subtitle, icon, items }: { title:string; subtitle:string; icon:keyof typeof Ionicons.glyphMap; items:string[] }) { return <ScrollView contentContainerStyle={{gap:16,paddingBottom:24}}><View style={s.infoHero}><Ionicons name={icon} size={28} color={C.brand}/><Text style={s.screenTitle}>{title}</Text><Text style={s.screenSub}>{subtitle}</Text></View>{items.map((item,index)=><View key={index} style={s.infoItem}><Ionicons name="checkmark-circle" size={19} color={C.green}/><Text style={[s.bodyText,{flex:1}]}>{item}</Text></View>)}</ScrollView> }
 
-function SuggestionSheet({ open,data,setData,busy,onClose,onSubmit }:{open:boolean;data:typeof initialSuggestion;setData:React.Dispatch<React.SetStateAction<typeof initialSuggestion>>;busy:boolean;onClose:()=>void;onSubmit:()=>void}) {
+function SuggestionSheet({ open,data,setData,errors,busy,onClose,onSubmit }:{open:boolean;data:{category:VacancyCategory;values:Record<string,string>};setData:React.Dispatch<React.SetStateAction<{category:VacancyCategory;values:Record<string,string>}>>;errors:Record<string,string>;busy:boolean;onClose:()=>void;onSubmit:()=>void}) {
   const insets = useSafeAreaInsets()
-  const update=(key:keyof typeof initialSuggestion,value:string)=>setData((current)=>({...current,[key]:value}))
-  return <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}><View style={s.modalShade}><View style={[s.sheet,{maxHeight:'94%',paddingBottom:Math.max(18,insets.bottom+10)}]}><View style={s.sheetHandle}/><View style={s.sheetHeader}><Text style={s.sheetTitle}>Post new vacancy</Text><Pressable onPress={onClose}><Ionicons name="close" size={22} color={C.ink}/></Pressable></View><ScrollView contentContainerStyle={{gap:12,paddingBottom:20}}><Text style={s.bodyText}>Your suggestion remains private until an administrator reviews and approves it.</Text><Field label="Vacancy title *" value={data.title} onChangeText={(v)=>update('title',v)} placeholder="e.g. Medical Representative"/><Field label="Company *" value={data.company} onChangeText={(v)=>update('company',v)} placeholder="Company name"/><Field label="Role/Position *" value={data.role} onChangeText={(v)=>update('role',v)} placeholder="MR / ABM / other role"/><Field label="City *" value={data.city} onChangeText={(v)=>update('city',v)} placeholder="e.g. Bengaluru"/><Field label="HQ / Headquarter" value={data.hq} onChangeText={(v)=>update('hq',v)} placeholder="e.g. Bengaluru HQ"/><Field label="Division" value={data.division} onChangeText={(v)=>update('division',v)} placeholder="e.g. Cardiology"/><Field label="Hiring name *" value={data.hiringName} onChangeText={(v)=>update('hiringName',v)} placeholder="Contact person"/><Field label="Hiring mobile *" value={data.phone} onChangeText={(v)=>update('phone',v)} placeholder="10-digit Indian mobile" keyboardType="phone-pad"/><Field label="Hiring email (optional)" value={data.email} onChangeText={(v)=>update('email',v)} placeholder="name@company.com" keyboardType="email-address"/><PrimaryButton title={busy?'Submitting…':'Submit for admin approval'} onPress={onSubmit} disabled={busy}/></ScrollView></View></View></Modal>
+  const [categoryOpen,setCategoryOpen]=useState(false)
+  const [optionalOpen,setOptionalOpen]=useState(false)
+  const category = isVacancyCategory(data.category) ? data.category : VACANCY_CATEGORIES[0]
+  const config = CATEGORY_FIELDS[category]
+  const universalKeys = new Set([...UNIVERSAL_REQUIRED,...UNIVERSAL_OPTIONAL].map((field)=>field.key))
+  const optional = [...new Map(config.optional.map((field)=>[field.key,field])).values()].filter((field)=>!universalKeys.has(field.key))
+  const setValue=(key:string,value:string)=>setData((current)=>({...current,values:{...current.values,[key]:value}}))
+  const renderField=(field:typeof UNIVERSAL_REQUIRED[number],required:boolean)=>{
+    const value=data.values[field.key]??''
+    if(field.kind==='select'||field.kind==='multi'){
+      const selected=value.split(',').map((item)=>item.trim()).filter(Boolean)
+      return <View key={`${field.key}-${required}`} style={{gap:7}}><Text style={s.fieldLabel}>{field.label}{required?<Text style={{color:C.red}}> *</Text>:null}</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:7}}>{(field.options??[]).map((option)=><FilterChip key={option} label={option} active={selected.includes(option)} onPress={()=>{
+        const next=field.kind==='multi'?(selected.includes(option)?selected.filter((item)=>item!==option):[...selected,option]):[option]
+        setValue(field.key,next.join(', '))
+      }}/>)}</View>{errors[field.key]?<Text style={s.errorText}>⚠ {errors[field.key]}</Text>:null}</View>
+    }
+    return <Field key={`${field.key}-${required}`} required={required} error={errors[field.key]} label={field.label} value={value} onChangeText={(next)=>setValue(field.key,next)} placeholder={field.placeholder??field.label} keyboardType={field.kind==='email'?'email-address':field.kind==='tel'?'phone-pad':'default'} autoCapitalize={field.kind==='email'?'none':'sentences'} multiline={field.kind==='textarea'}/>
+  }
+  return <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}><View style={s.modalShade}><View style={[s.sheet,{maxHeight:'94%',paddingBottom:Math.max(18,insets.bottom+10)}]}><View style={s.sheetHandle}/><View style={s.sheetHeader}><Text style={s.sheetTitle}>Post new vacancy</Text><Pressable onPress={onClose}><Ionicons name="close" size={22} color={C.ink}/></Pressable></View><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:12,paddingBottom:20}}>
+    <Text style={s.fieldLabel}>Category <Text style={{color:C.red}}>*</Text></Text>
+    <Pressable onPress={()=>setCategoryOpen((value)=>!value)} style={[s.input,{minHeight:48,flexDirection:'row',alignItems:'center',justifyContent:'space-between'}]}><Text style={{color:C.ink,fontSize:13,flex:1}}>{category}</Text><Ionicons name={categoryOpen?'chevron-up':'chevron-down'} size={17} color={C.brand}/></Pressable>
+    {categoryOpen?<View style={{maxHeight:180,borderWidth:1,borderColor:C.line,borderRadius:12,overflow:'hidden'}}><ScrollView nestedScrollEnabled>{VACANCY_CATEGORIES.map((item)=><Pressable key={item} onPress={()=>{setData((current)=>({category:item,values:Object.fromEntries([...UNIVERSAL_REQUIRED,...UNIVERSAL_OPTIONAL].map((field)=>[field.key,current.values[field.key]??'']))}));setCategoryOpen(false)}} style={{padding:11,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:item===category?C.pale:C.white}}><Text style={{fontSize:12,fontWeight:'700',color:C.ink}}>{item}</Text></Pressable>)}</ScrollView></View>:null}
+    {UNIVERSAL_REQUIRED.map((field)=>renderField(field,true))}
+    {UNIVERSAL_OPTIONAL.map((field)=>renderField(field,false))}
+    {config.required.map((field)=>renderField(field,true))}
+    <Pressable onPress={()=>setOptionalOpen((value)=>!value)} style={s.addButton}><Text style={s.addButtonText}>{optionalOpen?'▾':'▸'} Add More Details (Optional)</Text></Pressable>
+    {optionalOpen?<View style={{gap:12,padding:12,borderRadius:14,backgroundColor:C.canvas,borderWidth:1,borderColor:C.line}}>{optional.map((field)=>renderField(field,false))}</View>:null}
+    <PrimaryButton title={busy?'Submitting…':'Submit vacancy'} onPress={onSubmit} disabled={busy}/>
+  </ScrollView></View></View></Modal>
 }
-const initialSuggestion = { title: '', company: '', role: 'MR', city: '', hq: '', division: '', hiringName: '', phone: '', email: '' }
 
-function Field(props: { label:string; value:string; onChangeText:(value:string)=>void; placeholder?:string; keyboardType?:'default'|'email-address'|'phone-pad'; autoCapitalize?:'none'|'sentences'|'words'; secureTextEntry?:boolean }) {
-  return <View style={{gap:6}}><Text style={s.fieldLabel}>{props.label}</Text><TextInput value={props.value} onChangeText={props.onChangeText} placeholder={props.placeholder} placeholderTextColor="#94a3b8" keyboardType={props.keyboardType ?? 'default'} autoCapitalize={props.autoCapitalize ?? 'sentences'} secureTextEntry={props.secureTextEntry} style={s.input}/></View>
+function Field(props: { label:string; value:string; onChangeText:(value:string)=>void; placeholder?:string; keyboardType?:'default'|'email-address'|'phone-pad'; autoCapitalize?:'none'|'sentences'|'words'; secureTextEntry?:boolean; required?:boolean; error?:string; multiline?:boolean }) {
+  return <View style={{gap:6}}><Text style={s.fieldLabel}>{props.label}{props.required?<Text style={{color:C.red}}> *</Text>:null}</Text><TextInput value={props.value} onChangeText={props.onChangeText} placeholder={props.placeholder} placeholderTextColor="#94a3b8" keyboardType={props.keyboardType ?? 'default'} autoCapitalize={props.autoCapitalize ?? 'sentences'} secureTextEntry={props.secureTextEntry} multiline={props.multiline} textAlignVertical={props.multiline?'top':'auto'} style={[s.input,props.multiline&&{minHeight:92},props.error?{borderColor:C.red,backgroundColor:'#fff1f0'}:null]}/>{props.error?<Text accessibilityRole="alert" style={s.errorText}>⚠ {props.error}</Text>:null}</View>
 }
 function PrimaryButton({ title,onPress,disabled=false }:{title:string;onPress:()=>void;disabled?:boolean}) { return <Pressable onPress={onPress} disabled={disabled} style={[s.primaryButton,disabled&&{opacity:.6}]}><Text style={s.primaryButtonText}>{title}</Text></Pressable> }
 function FilterChip({ label,active,onPress }:{label:string;active:boolean;onPress:()=>void}) { return <Pressable onPress={onPress} style={[s.filterChip,active&&s.filterChipActive]}><Text numberOfLines={1} style={[s.filterText,active&&s.filterTextActive]}>{label}</Text></Pressable> }
@@ -956,7 +1092,7 @@ const s = StyleSheet.create({
   authPage:{flex:1,backgroundColor:'#eff4ff'},authWrap:{flex:1},authScroll:{flexGrow:1,justifyContent:'center',alignItems:'center',padding:22,gap:22},authHero:{width:'100%',maxWidth:450,alignItems:'center',gap:12,paddingVertical:10},heroLogo:{width:56,height:56,borderRadius:18,backgroundColor:C.brand,alignItems:'center',justifyContent:'center',shadowColor:C.brand,shadowOpacity:.2,shadowRadius:14},heroLogoText:{fontSize:28,fontWeight:'900',color:C.white},heroTitle:{fontSize:27,lineHeight:34,fontWeight:'900',color:C.ink,textAlign:'center',maxWidth:420},heroText:{fontSize:14,lineHeight:21,color:C.muted,textAlign:'center',maxWidth:420},authCard:{width:'100%',maxWidth:450,backgroundColor:C.white,borderRadius:24,padding:20,gap:16,borderWidth:1,borderColor:C.line,shadowColor:'#18315e',shadowOpacity:.08,shadowRadius:18,elevation:2},authToggle:{flexDirection:'row',backgroundColor:'#f1f5f9',borderRadius:12,padding:4},toggleItem:{flex:1,paddingVertical:10,alignItems:'center',borderRadius:9},toggleActive:{backgroundColor:C.white,shadowColor:'#000',shadowOpacity:.08,shadowRadius:4,elevation:1},toggleText:{fontSize:13,fontWeight:'700',color:C.muted},toggleTextActive:{color:C.ink},smallCenter:{fontSize:11,color:C.muted,textAlign:'center'},authFoot:{fontSize:9,fontWeight:'800',letterSpacing:1.5,color:'#8794a9'},
   header:{height:68,paddingHorizontal:16,flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:C.white},brandMark:{width:38,height:38,borderRadius:13,backgroundColor:C.brand,alignItems:'center',justifyContent:'center'},brandMarkText:{color:C.white,fontSize:21,fontWeight:'900'},brandName:{fontSize:15,fontWeight:'900',color:C.ink},brandSub:{fontSize:10,color:C.muted,marginTop:2},headerAction:{flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:8,paddingVertical:8,borderRadius:10,backgroundColor:C.pale},headerActionText:{fontSize:11,fontWeight:'800',color:C.brand},iconButton:{width:38,height:38,borderRadius:12,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},content:{flex:1,width:'100%',alignSelf:'center',paddingHorizontal:16,paddingTop:18},tabBar:{flexDirection:'row',justifyContent:'space-around',alignItems:'center',paddingTop:9,paddingBottom:Platform.OS==='web'?9:8,borderTopWidth:1,borderTopColor:C.line,backgroundColor:C.white},tabItem:{alignItems:'center',justifyContent:'center',gap:2,minWidth:48},tabText:{fontSize:9,fontWeight:'700',color:C.muted},tabTextActive:{color:C.brand},
   titleRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},screenTitle:{fontSize:22,fontWeight:'900',color:C.ink},screenSub:{fontSize:12,color:C.muted,marginTop:4},livePill:{paddingHorizontal:9,paddingVertical:5,backgroundColor:C.greenPale,borderRadius:20,flexDirection:'row',alignItems:'center',gap:5},liveDot:{width:6,height:6,borderRadius:4,backgroundColor:C.green},liveText:{fontSize:9,fontWeight:'900',letterSpacing:.8,color:C.green},searchBox:{height:46,paddingHorizontal:12,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:8},searchInput:{flex:1,fontSize:13,color:C.ink},filters:{gap:7,paddingVertical:12,paddingRight:10},filterChip:{flexShrink:0,borderWidth:1,borderColor:C.line,borderRadius:20,backgroundColor:C.white,paddingHorizontal:12,paddingVertical:7},filterChipActive:{backgroundColor:C.brand,borderColor:C.brand},filterText:{fontSize:11,fontWeight:'700',color:C.muted},filterTextActive:{color:C.white},
-  jobCard:{backgroundColor:C.white,borderRadius:18,padding:14,borderWidth:1,borderColor:C.line,shadowColor:'#14284c',shadowOpacity:.035,shadowRadius:10,elevation:1,gap:12},jobTop:{flexDirection:'row',alignItems:'center',gap:10},companyMark:{width:40,height:40,borderRadius:14,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkText:{fontSize:14,fontWeight:'900',color:C.brand},jobTitle:{fontSize:14,fontWeight:'900',color:C.ink,lineHeight:20},companyText:{fontSize:11,color:C.muted,marginTop:3},postedDate:{fontSize:9,color:C.muted,marginTop:4},priorityBadge:{flexDirection:'row',gap:3,alignItems:'center',borderRadius:20,backgroundColor:'#fff5d9',paddingHorizontal:7,paddingVertical:4},priorityText:{fontSize:8,fontWeight:'900',color:'#946200'},chipRow:{flexDirection:'row',flexWrap:'wrap',gap:6},tag:{flexDirection:'row',alignItems:'center',gap:4,borderRadius:20,paddingHorizontal:8,paddingVertical:5,backgroundColor:'#f4f7ff'},tagText:{fontSize:10,fontWeight:'700',color:'#42516e',maxWidth:120},jobBottom:{borderTopWidth:1,borderTopColor:'#f1f5f9',paddingTop:10,flexDirection:'row',alignItems:'flex-end',justifyContent:'space-between'},caption:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#8793a8'},jobSalary:{fontSize:11,fontWeight:'800',color:C.ink,marginTop:3},viewButton:{flexDirection:'row',alignItems:'center',gap:4,padding:7},viewButtonText:{fontSize:11,fontWeight:'800',color:C.brand},
+  jobCard:{backgroundColor:C.white,borderRadius:18,padding:14,borderWidth:1,borderColor:C.line,shadowColor:'#14284c',shadowOpacity:.035,shadowRadius:10,elevation:1,gap:12},jobTop:{flexDirection:'row',alignItems:'center',gap:10},companyMark:{width:40,height:40,borderRadius:14,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkText:{fontSize:14,fontWeight:'900',color:C.brand},jobTitle:{fontSize:14,fontWeight:'900',color:C.ink,lineHeight:20},companyText:{fontSize:11,color:C.muted,marginTop:3},blurredCompany:{filter:'blur(3px)'},postedDate:{fontSize:9,color:C.muted,marginTop:4},priorityBadge:{flexDirection:'row',gap:3,alignItems:'center',borderRadius:20,backgroundColor:'#fff5d9',paddingHorizontal:7,paddingVertical:4},priorityText:{fontSize:8,fontWeight:'900',color:'#946200'},chipRow:{flexDirection:'row',flexWrap:'wrap',gap:6},tag:{flexDirection:'row',alignItems:'center',gap:4,borderRadius:20,paddingHorizontal:8,paddingVertical:5,backgroundColor:'#f4f7ff'},tagText:{fontSize:10,fontWeight:'700',color:'#42516e',maxWidth:120},jobBottom:{borderTopWidth:1,borderTopColor:'#f1f5f9',paddingTop:10,flexDirection:'row',alignItems:'flex-end',justifyContent:'space-between'},caption:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#8793a8'},jobSalary:{fontSize:11,fontWeight:'800',color:C.ink,marginTop:3},viewButton:{flexDirection:'row',alignItems:'center',gap:4,padding:7},viewButtonText:{fontSize:11,fontWeight:'800',color:C.brand},
   centerCard:{flex:1,alignItems:'center',justifyContent:'center',gap:10},empty:{flex:1,alignItems:'center',justifyContent:'center',padding:30,gap:8},emptyIcon:{width:52,height:52,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},emptyTitle:{fontSize:16,fontWeight:'900',color:C.ink},textLink:{padding:8},linkText:{fontSize:12,fontWeight:'800',color:C.brand},errorCard:{alignItems:'center',gap:10,padding:20,backgroundColor:C.white,borderRadius:18,borderWidth:1,borderColor:'#fecaca'},errorTitle:{fontSize:15,fontWeight:'900',color:C.ink},primaryButton:{alignItems:'center',justifyContent:'center',paddingVertical:13,paddingHorizontal:18,backgroundColor:C.brand,borderRadius:13,marginTop:2},primaryButtonText:{fontSize:13,fontWeight:'900',color:C.white},input:{minHeight:46,borderWidth:1,borderColor:C.line,borderRadius:12,paddingHorizontal:12,paddingVertical:10,backgroundColor:C.white,color:C.ink,fontSize:13},fieldLabel:{fontSize:11,fontWeight:'800',color:'#334155'},errorText:{fontSize:12,color:C.red,lineHeight:18},
   modalShade:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(8,20,50,.42)'},sheet:{maxHeight:'92%',width:'100%',maxWidth:760,alignSelf:'center',backgroundColor:C.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:18,paddingTop:10},sheetHandle:{width:40,height:4,borderRadius:3,backgroundColor:'#cbd5e1',alignSelf:'center',marginBottom:13},sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,paddingBottom:12,borderBottomWidth:1,borderBottomColor:C.line,marginBottom:14},sheetTitle:{flex:1,fontSize:19,fontWeight:'900',color:C.ink},sheetHero:{flexDirection:'row',alignItems:'center',gap:12},companyMarkLarge:{width:50,height:50,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkLargeText:{fontSize:16,fontWeight:'900',color:C.brand},sheetCompany:{fontSize:14,fontWeight:'900',color:C.ink,marginBottom:4},detailGrid:{flexDirection:'row',flexWrap:'wrap',gap:8},detailCell:{minWidth:'46%',flex:1,backgroundColor:C.canvas,padding:11,borderRadius:13,borderWidth:1,borderColor:C.line},detailValue:{fontSize:12,fontWeight:'700',color:C.ink,marginTop:4},descriptionCard:{padding:14,borderRadius:16,backgroundColor:C.canvas,borderWidth:1,borderColor:C.line,gap:9},cardTitle:{fontSize:14,fontWeight:'900',color:C.ink},bodyText:{fontSize:12,lineHeight:19,color:'#475569'},contactLine:{paddingVertical:9,borderTopWidth:1,borderTopColor:C.line,gap:3},contactName:{fontSize:12,fontWeight:'800',color:C.ink},contactDetail:{fontSize:12,color:C.muted},applyContact:{minHeight:55,backgroundColor:C.white,borderWidth:1,borderColor:C.line,borderRadius:13,padding:10,flexDirection:'row',alignItems:'center',gap:10,marginTop:8},applyContactTitle:{fontSize:12,fontWeight:'800',color:C.ink},applyContactSub:{fontSize:10,color:C.muted,marginTop:2},
   profileCard:{padding:16,borderRadius:18,backgroundColor:C.white,borderWidth:1,borderColor:C.line,alignItems:'center',gap:5},profileSection:{padding:14,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line,gap:11},sectionHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:9},entryCard:{padding:11,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fbfdff'},addButton:{minHeight:38,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,paddingHorizontal:10,borderRadius:11,borderWidth:1,borderColor:'#bfceff',backgroundColor:'#f2f6ff'},addButtonText:{fontSize:11,fontWeight:'800',color:C.brand},smallAction:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:11,borderRadius:10,backgroundColor:'#edf3ff'},smallActionText:{fontSize:11,fontWeight:'800',color:C.brand},smallDanger:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:10,borderRadius:10,backgroundColor:'#fff1f0'},smallDangerText:{fontSize:11,fontWeight:'800',color:C.red},segmentedControl:{flexDirection:'row',padding:4,borderRadius:13,backgroundColor:'#eef2ff'},segmentOption:{flex:1,minHeight:42,alignItems:'center',justifyContent:'center',borderRadius:10},segmentOptionActive:{backgroundColor:C.brand},segmentText:{fontSize:12,fontWeight:'800',color:C.muted},segmentTextActive:{color:C.white},presentBadge:{overflow:'hidden',paddingHorizontal:10,paddingVertical:6,borderRadius:16,backgroundColor:C.greenPale,color:C.green,fontSize:10,fontWeight:'900'},infoCallout:{flexDirection:'row',alignItems:'flex-start',gap:8,padding:11,borderRadius:12,backgroundColor:C.pale},totalExperienceCard:{flexDirection:'row',alignItems:'center',gap:8,padding:12,borderRadius:12,backgroundColor:C.pale},compactProfileCard:{minWidth:0,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line},profileAvatar:{width:46,height:46,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center',overflow:'hidden'},resumeIcon:{width:40,height:40,borderRadius:13,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},compactAction:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,borderWidth:1,borderColor:C.line,borderRadius:10,paddingHorizontal:9,paddingVertical:8},compactActionText:{fontSize:10,fontWeight:'800',color:C.brand},resumeRow:{flexDirection:'row',alignItems:'center',gap:8,padding:11,borderRadius:13,backgroundColor:C.white,borderWidth:1,borderColor:C.line},iconButtonSmall:{width:34,height:34,borderRadius:10,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},profileName:{fontSize:14,fontWeight:'900',color:C.ink},signOut:{minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},signOutText:{fontSize:12,fontWeight:'800',color:C.red},planNote:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:13,backgroundColor:C.greenPale,borderRadius:15},singleUnlock:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,padding:15,borderRadius:16,backgroundColor:C.pale,borderWidth:1,borderColor:'#cad8ff'},singleUnlockTitle:{fontSize:13,fontWeight:'900',color:C.ink},singleUnlockSub:{flex:1,fontSize:10,color:C.muted},planCard:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planCardMobile:{width:'100%',minWidth:0,alignItems:'flex-start',gap:11,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planHeadingRow:{width:'100%',minWidth:0,flexDirection:'row',alignItems:'flex-start',justifyContent:'space-between',gap:8},planTitle:{fontSize:14,fontWeight:'900',color:C.ink},planDesc:{fontSize:10,color:C.muted,marginTop:4},planPrice:{fontSize:19,fontWeight:'900',color:C.ink},planDuration:{fontSize:10,color:C.muted},outlineButton:{borderWidth:1,borderColor:C.brand,borderRadius:11,paddingHorizontal:12,paddingVertical:8},outlineText:{fontSize:11,fontWeight:'800',color:C.brand},infoHero:{alignItems:'center',padding:18,borderRadius:18,backgroundColor:C.pale,gap:8},infoItem:{padding:13,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:9}

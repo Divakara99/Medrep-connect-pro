@@ -11,12 +11,12 @@ const parser = await readFile(new URL('../netlify/functions/parse-vacancy.ts', i
 const csvTemplate = await readFile(new URL('../public/templates/vacancy-bulk-template.csv', import.meta.url), 'utf8')
 
 assert.match(jobs, /managerAltPhone\?: string[\s\S]*?managerEmail\?: string[\s\S]*?hiringContacts\?: HiringContact\[\]/, 'legacy fields remain and the additional contact collection is optional')
-assert.match(form, /\+ Add contact/, 'admins and team users can add named contact rows')
+assert.match(form, /\+ Add contact/, 'the administrator can add named contact rows')
 assert.match(detail, /phoneOptions\.map/, 'each unlocked hiring number gets its own WhatsApp action')
 assert.match(detail, /emailOptions\.map/, 'each supplied hiring email gets its own email action')
 assert.match(migration, /WHEN can_view_private OR EXISTS[\s\S]*?'hiringContacts'/, 'the array is returned only inside the existing subscriber/per-job private contact branch')
-assert.match(migration, /normalize_hiring_contacts\(p_fields -> 'hiringContacts'\)/, 'team and approved suggestion paths normalize private contacts server-side')
-assert.match(migration, /employee_bulk_post_vacancies/, 'CSV team posting supports the same new field')
+assert.match(migration, /normalize_hiring_contacts\(p_fields -> 'hiringContacts'\)/, 'approved suggestion paths normalize private contacts server-side')
+assert.doesNotMatch(migration, /employee_bulk_post_vacancies/, 'team-only bulk posting is not recreated')
 assert.match(parser, /additionalContacts/, 'text extraction can carry additional named contacts')
 assert.match(csvTemplate.split('\n')[0], /additional_contacts/, 'downloadable CSV template has the additional contacts column')
 
@@ -46,4 +46,4 @@ try {
   await db.close()
 }
 
-console.log('vacancy hiring contacts: backward compatibility, private projection, CSV/text/team/suggestion paths, validation and per-contact apply actions passed')
+console.log('vacancy hiring contacts: backward compatibility, private projection, CSV/text/suggestion paths, validation and per-contact apply actions passed')

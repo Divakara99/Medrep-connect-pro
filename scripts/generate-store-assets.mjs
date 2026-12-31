@@ -75,7 +75,7 @@ const scenes = [
   {
     file: 'screenshot-4-plans.png',
     headline: 'Plans for every hunt',
-    lines: ['5 Days Trial', '15 Days Pro', '30 Days Standard', '1 Year Ultimate'],
+    lines: ['1 Day Trial', '10 Days Basic', '15 Days Pro', '30 Days Standard'],
     footer: 'Pay securely with Google Play',
   },
 ]

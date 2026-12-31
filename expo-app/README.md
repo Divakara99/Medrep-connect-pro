@@ -2,6 +2,32 @@
 
 This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.3` / versionCode `32`.
 
+## Build an Android App Bundle (AAB)
+
+The production profile uses Google Play Billing and outputs an `.aab`; the
+preview profile is an internally distributed sideload APK using Razorpay.
+EAS Build runs the Android toolchain remotely, so a local JDK/Android SDK is not
+required. It does require an Expo account and a linked EAS project:
+
+```sh
+cd expo-app
+npx eas-cli login
+npx eas-cli init
+npm run build:aab
+```
+
+On the first build, choose EAS-managed Android signing credentials (or provide
+the existing Play upload keystore). Keep signing credentials in EAS, never in
+the repository. The production profile sets
+`EXPO_PUBLIC_ANDROID_BILLING_CHANNEL=google_play`; verify the Play package,
+license testers, products, and signing configuration before distributing the
+bundle. EAS prints the completed build URL and AAB download link.
+
+The GitHub Actions **Expo Android** workflow also has an `android-app-bundle`
+job. It provisions JDK 21 and uses the runner's Android SDK, then uploads the
+`medrep-connect-expo-aab` artifact. That CI bundle uses the generated debug
+signing key for build verification; use EAS-managed signing for a Play upload.
+
 ## Local development
 
 ```sh
@@ -29,10 +55,10 @@ Use a custom development build or Play-installed app for native billing and ad t
 - Vacancy suggestions, application history, in-app notifications, support request tracking, and a guidance/support surface.
 - Sideload APK pass checkout uses server-priced Razorpay orders and signature verification, avoiding Google Play's “application is not configured for billing” failure on debug-key APKs. Builds distributed through Google Play must explicitly set `EXPO_PUBLIC_ANDROID_BILLING_CHANNEL=google_play`; they use `react-native-iap` and the existing `verify-google-play-purchase` service only after the package, signing, tester account, and products are configured in Play Console.
 - The ₹5/24-hour single-vacancy purchase uses native Razorpay checkout and the existing create/verify Edge Functions. Rewarded company-name unlocks use AdMob SSV; the client never grants an unlock itself.
-- Native administrator and vacancy-team login screens are available. Admin sign-in retains TOTP MFA (`aal2`) and password recovery. The native Admin Dashboard includes live summary cards, searchable/filterable users, account block/unblock and permanent deletion, account-deletion request review, vacancy management and status actions, billing-plan CRUD/enablement, and support-ticket status/reply tools. Screens use mobile safe-area insets and pull-to-refresh; privileged changes use admin-gated RPCs, RLS or server-only Edge Functions.
+- The native administrator login screen is available through the hidden five-tap logo gesture. Admin sign-in retains TOTP MFA (`aal2`) and password recovery. The native Admin Dashboard includes live summary cards, searchable/filterable users, account block/unblock and permanent deletion, account-deletion request review, vacancy management and status actions, billing-plan CRUD/enablement, and support-ticket status/reply tools. Screens use mobile safe-area insets and pull-to-refresh; privileged changes use admin-gated RPCs, RLS or server-only Edge Functions.
 - Before using the expanded mobile Admin Dashboard, apply `supabase/admin_mobile_dashboard.sql` after the existing core/admin/billing/support/vacancy migrations, then deploy the `admin-mobile-console` Edge Function and redeploy the updated `admin-delete-user` Edge Function. Account-block enforcement is checked on sign-in/resume and by the server-side vacancy feed. Keep the migration and deployed function in sync.
-- The website portals remain untouched. Native vacancy-team posting does not yet include the complete web editor, contact/poster tooling, CSV/bulk upload, or all validation/import features.
+- Administrator and user account flows remain available; the former employee vacancy login and posting portal have been removed.
 
 ## Remaining parity work
 
-This is an active migration, not a completed feature-for-feature replacement. The native admin and vacancy-team screens cover an initial subset only; the AI/refund-guidance conversation, notification preferences and native push delivery, full multi-entry profile editor, bulk vacancy/import/download tools, and additional legal/help pages still need complete native parity. Review these before treating the Expo app as the only production client. Google Play publishing still needs a production signing configuration; the CI APK is debug-key signed for installation/testing. The existing Capacitor workflow is manual-only.
+This is an active migration, not a completed feature-for-feature replacement. The native admin screens cover an initial subset only; the AI/refund-guidance conversation, notification preferences and native push delivery, full multi-entry profile editor, bulk vacancy/import/download tools, and additional legal/help pages still need complete native parity. Review these before treating the Expo app as the only production client. Google Play publishing still needs a production signing configuration; the CI APK is debug-key signed for installation/testing. The existing Capacitor workflow is manual-only.

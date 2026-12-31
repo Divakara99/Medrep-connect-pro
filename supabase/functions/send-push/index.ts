@@ -6,7 +6,7 @@ import {
   optionsResponse,
   type AuthenticatedContext,
 } from '../_shared/supabase.ts'
-import { isAdmin, isVacancyEditor, jsonResponse, readJson } from '../_shared/http.ts'
+import { isAdmin, jsonResponse, readJson } from '../_shared/http.ts'
 import { buildPushPayload, isGoneStatus, sendWebPush, type PushSubscriptionRecord, type VapidKeys } from '../_shared/webpush.ts'
 
 /**
@@ -17,12 +17,9 @@ import { buildPushPayload, isGoneStatus, sendWebPush, type PushSubscriptionRecor
  *             public key the browser needs to subscribe. No secrets leave here.
  *   test    — any signed-in user. Sends one test notification to that user's own
  *             devices, so they can confirm the phone really rings.
- *   notify  — administrator (verified code session, or the code switch is OFF) or
- *             vacancy team member: delivers an existing notification to its
- *             stored audience (a broadcast or a single account's devices).
- *   job     — administrator or vacancy team: delivers the notification created for
- *             one vacancy (used right after posting/editing, including posts made
- *             by the vacancy team, whose rows are written by the database).
+ *   notify  — administrator (verified code session, or the code switch is OFF):
+ *             delivers an existing notification to its stored audience.
+ *   job     — administrator: delivers the notification created for one vacancy.
  *
  * The message text always comes from the server-side notification row or from the
  * vacancy row itself — never from the request body — so a signed-in account cannot
@@ -113,7 +110,7 @@ async function loadNotification(context: AuthenticatedContext, body: Record<stri
   const jobId = typeof body?.jobId === 'string' ? body.jobId : ''
   if (!jobId) return null
   // The newest notice for this vacancy — created either by the poster's device
-  // (administrator) or by the database function used by the vacancy team.
+  // (administrator) or by an admin-reviewed vacancy submission.
   const { data } = await context.adminClient
     .from('notifications')
     .select('id,data')
@@ -262,10 +259,9 @@ Deno.serve(async (request: Request) => {
   const mfaRequired = await adminMfaRequired(context.adminClient)
   const admin = isAdmin(context.user.app_metadata)
     && adminAccessAllowed(context.aal2, mfaRequired)
-  const teamMember = isVacancyEditor(context.user.app_metadata)
-  if (!admin && !(teamMember && action === 'job')) {
+  if (!admin) {
     return jsonResponse({
-      error: admin || teamMember
+      error: isAdmin(context.user.app_metadata)
         ? 'Verify your authenticator code (MFA) before sending notifications.'
         : 'An administrator account is required.',
     }, 403)

@@ -14,7 +14,7 @@ function AccountRow({ icon, title, detail, onPress }: { icon: keyof typeof Ionic
   </Pressable>
 }
 
-export default function AccountHub({ name, email, onProfile, onSupport, onPlans, onSignOut }: { name: string; email: string; onProfile: () => void; onSupport: () => void; onPlans: () => void; onSignOut: () => void }) {
+export default function AccountHub({ name, email, onProfile, onSupport, onPlans, onMyVacancies, onSavedJobs, onSignOut }: { name: string; email: string; onProfile: () => void; onSupport: () => void; onPlans: () => void; onMyVacancies: () => void; onSavedJobs: () => void; onSignOut: () => void }) {
   return <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
     <View style={{ gap: 5, paddingVertical: 5 }}><Text style={{ color: navy, fontSize: 23, fontWeight: '900' }}>Account</Text><Text style={{ color: muted, fontSize: 13 }}>Manage your profile, support, and access passes.</Text></View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 18, backgroundColor: '#ffffff', borderWidth: 1, borderColor: line }}>
@@ -22,6 +22,8 @@ export default function AccountHub({ name, email, onProfile, onSupport, onPlans,
       <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '900', fontSize: 15 }}>{name || 'Your profile'}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 12 }}>{email}</Text></View>
     </View>
     <AccountRow icon="person-outline" title="Your profile" detail="Personal details, education, experience, and account deletion" onPress={onProfile}/>
+    <AccountRow icon="briefcase-outline" title="My posted vacancies" detail="View, edit, or delete vacancies posted from your account" onPress={onMyVacancies}/>
+    <AccountRow icon="bookmark-outline" title="Saved jobs" detail="Return to vacancies bookmarked to your account" onPress={onSavedJobs}/>
     <AccountRow icon="chatbubbles-outline" title="Support & tickets" detail="Get help and follow replies to your support requests" onPress={onSupport}/>
     <AccountRow icon="card-outline" title="Passes & pricing" detail="See active access and securely purchase a pass" onPress={onPlans}/>
     <Pressable onPress={onSignOut} style={{ alignSelf: 'flex-start', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: '#fecaca', flexDirection: 'row', alignItems: 'center', gap: 7 }}><Ionicons name="log-out-outline" size={17} color="#b42318"/><Text style={{ color: '#b42318', fontSize: 12, fontWeight: '800' }}>Sign out</Text></Pressable>

@@ -52,7 +52,7 @@ export function VacancySuggestionReview({ onPublished }: { onPublished: () => Pr
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-slate-900">Public vacancy suggestions</h3>
-          <p className="text-xs text-slate-600">User-submitted vacancies stay private until you approve and publish them.</p>
+          <p className="text-xs text-slate-600">This queue is for older submissions created before immediate publishing. New public vacancies are live at once and can be edited or removed from Vacancies.</p>
         </div>
         <div className="flex items-center gap-2">
           <Select aria-label="Filter vacancy suggestions" className="w-auto text-xs" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>

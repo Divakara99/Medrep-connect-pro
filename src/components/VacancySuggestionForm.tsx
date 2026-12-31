@@ -1,119 +1,96 @@
-import { useState } from 'react'
-import { Button, Input, Label, Modal, Select } from './ui'
-import { CATEGORIES, type HiringContact, type Job } from '../data/jobs'
-import { hasNonPhoneCharacters, mobileNumberProblem, normalizeIndianMobile } from '../data/vacancyRules'
+import { useState, type ChangeEvent } from 'react'
+import { Button, Input, Label, Modal, Select, Textarea } from './ui'
+import { CATEGORY_FIELDS, isVacancyCategory, UNIVERSAL_REQUIRED, UNIVERSAL_OPTIONAL, VACANCY_CATEGORIES, type VacancyCategory, type VacancyField } from '../data/vacancyCategories'
+import { normalizeIndianMobile } from '../data/vacancyRules'
 import { submitVacancySuggestion } from '../data/vacancySubmissions'
+import { editMyPostedVacancy, type PostedVacancy } from '../data/myPostedVacancies'
 
-export function VacancySuggestionForm({ open, onClose, onSubmitted }: { open: boolean; onClose: () => void; onSubmitted: () => void }) {
-  const [title, setTitle] = useState('')
-  const [company, setCompany] = useState('')
-  const [manager, setManager] = useState('')
-  const [managerEmail, setManagerEmail] = useState('')
-  const [hiringContacts, setHiringContacts] = useState<HiringContact[]>([])
-  const [location, setLocation] = useState('')
-  const [category, setCategory] = useState<Exclude<Job['category'], 'All'>>('MR')
-  const [customRole, setCustomRole] = useState('')
-  const [manualRole, setManualRole] = useState(false)
-  const [contact, setContact] = useState('')
+type FieldErrors = Record<string, string>
+type Values = Record<string, string>
+const emailProblem = (value: string) => value.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? 'Enter a valid email address.' : ''
+const uniqueFields = (fields: readonly VacancyField[]) => [...new Map(fields.map((field) => [field.key, field])).values()]
+
+export function VacancySuggestionForm({ open, onClose, onSubmitted, editing }: { open: boolean; onClose: () => void; onSubmitted: () => void; editing?: PostedVacancy | null }) {
+  const [category, setCategory] = useState<VacancyCategory>(() => editing && isVacancyCategory(editing.data.category) ? editing.data.category : VACANCY_CATEGORIES[0])
+  const [values, setValues] = useState<Values>(() => {
+    if (!editing) return {}
+    const row = editing.data
+    const values: Record<string, unknown> = { ...(row.meta ?? {}) }
+    values.job_title = row.job_title ?? row.title ?? ''
+    values.experience = row.experience ?? ''
+    values.qualification = row.qualification ?? ''
+    values.contact_name = row.contact_name ?? row.manager ?? ''
+    values.phone = row.phone ?? row.contact ?? ''
+    values.email = row.email ?? ''
+    return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : value == null ? '' : String(value)]))
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [roleError, setRoleError] = useState<string | null>(null)
-  const [phoneError, setPhoneError] = useState<string | null>(null)
-
-  function reset() {
-    setTitle('')
-    setCompany('')
-    setManager('')
-    setManagerEmail('')
-    setHiringContacts([])
-    setLocation('')
-    setCategory('MR')
-    setCustomRole('')
-    setManualRole(false)
-    setContact('')
-    setError(null)
-    setRoleError(null)
-    setPhoneError(null)
-  }
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const setValue = (key: string, value: string) => setValues((current) => ({ ...current, [key]: value }))
+  const reset = () => { setCategory(VACANCY_CATEGORIES[0]); setValues({}); setError(null); setFieldErrors({}) }
+  const config = CATEGORY_FIELDS[category]
+  const universalKeys = new Set([...UNIVERSAL_REQUIRED, ...UNIVERSAL_OPTIONAL].map((field) => field.key))
+  const optionalFields = uniqueFields(config.optional).filter((field) => !universalKeys.has(field.key))
 
   async function submit() {
-    const role = manualRole ? customRole.trim() : category
-    if (title.trim().length < 2 || company.trim().length < 2 || manager.trim().length < 2 || location.trim().length < 2) {
-      setError('Enter the vacancy title, company, hiring name, and city (at least 2 characters each).')
-      return
+    const next: FieldErrors = {}
+    for (const field of [...UNIVERSAL_REQUIRED, ...config.required]) {
+      const value = (values[field.key] ?? '').trim()
+      if (!value) next[field.key] = `Enter ${field.label.toLowerCase()}.`
+      if (field.key === 'phone' && value && !/^[6-9]\d{9}$/.test(normalizeIndianMobile(value))) next.phone = 'Enter a valid 10-digit Indian mobile number.'
     }
-    if (managerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail.trim())) {
-      setError('Enter a valid hiring contact email address, or leave it blank.')
-      return
+    for (const field of [...UNIVERSAL_OPTIONAL, ...optionalFields]) {
+      if (field.kind === 'email') {
+        const issue = emailProblem(values[field.key] ?? '')
+        if (issue) next[field.key] = issue
+      }
     }
-    if (role.length < 2 || role.length > 80) {
-      setRoleError('Role/Position must be 2 to 80 characters.')
-      return
-    }
-    const invalidAdditional = hiringContacts.length > 10 || hiringContacts.some((item) => (item.name.trim() || item.phone.trim()) && (item.name.trim().length < 2 || mobileNumberProblem(item.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(item.phone)) || (item.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email.trim()))))
-    if (invalidAdditional) { setError('Each added contact needs a name and valid mobile number; optional emails must be valid.'); return }
-    const normalizedPhone = normalizeIndianMobile(contact)
-    const phoneProblem = mobileNumberProblem(contact)
-      ?? (hasNonPhoneCharacters(contact) || !/^[6-9]\d{9}$/.test(normalizedPhone) ? 'Enter a valid Indian mobile number using digits only.' : null)
-    if (phoneProblem) {
-      setPhoneError(phoneProblem)
-      return
-    }
-    setBusy(true)
-    setError(null)
+    setFieldErrors(next)
+    if (Object.keys(next).length) { setError('Please correct the highlighted fields.'); return }
+    setBusy(true); setError(null)
     try {
-      await submitVacancySuggestion({
-        title: title.trim(), company: company.trim(), manager: manager.trim(), managerEmail: managerEmail.trim().toLowerCase(), location: location.trim(),
-        category: manualRole ? 'Field' : category,
-        rolePosition: manualRole ? role : undefined,
-        contact: normalizeIndianMobile(contact),
-        hiringContacts: hiringContacts.filter((item) => item.name.trim() && item.phone.trim()).map((item) => ({ ...item, name: item.name.trim(), phone: normalizeIndianMobile(item.phone) })),
-      })
-      reset()
-      onSubmitted()
+      const normalized: Values = { ...values, phone: normalizeIndianMobile(values.phone ?? '') }
+      const keys = new Set([...UNIVERSAL_REQUIRED, ...UNIVERSAL_OPTIONAL, ...config.required, ...config.optional].map((field) => field.key))
+      const fields = Object.fromEntries([...keys].map((key) => [key, (normalized[key] ?? '').trim()]))
+      if (editing) await editMyPostedVacancy(editing.id, { category, ...fields })
+      else await submitVacancySuggestion({ category, ...fields })
+      reset(); onSubmitted()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Your suggestion could not be sent. Please try again.')
-    } finally {
-      setBusy(false)
-    }
+      setError(cause instanceof Error ? cause.message : 'Your vacancy could not be submitted. Please try again.')
+    } finally { setBusy(false) }
   }
 
-  return (
-    <Modal open={open} onClose={() => { if (!busy) { reset(); onClose() } }} title="Post New Vacancy">
-      <div className="space-y-3">
-        <p className="text-sm text-slate-600">Share a vacancy lead. It will only appear to users after an administrator reviews and approves it.</p>
-        <div><Label htmlFor="suggest-title">Vacancy title <span className="text-rose-700">*</span></Label><Input id="suggest-title" value={title} maxLength={120} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Medical Representative" /></div>
-        <div><Label htmlFor="suggest-company">Company <span className="text-rose-700">*</span></Label><Input id="suggest-company" value={company} maxLength={120} onChange={(event) => setCompany(event.target.value)} placeholder="Company name" /></div>
-        <div><Label htmlFor="suggest-hiring-name">Hiring name <span className="text-rose-700">*</span></Label><Input id="suggest-hiring-name" value={manager} maxLength={120} onChange={(event) => setManager(event.target.value)} placeholder="Hiring manager or contact person" /></div>
-        <div><Label htmlFor="suggest-email">Hiring contact email (optional)</Label><Input id="suggest-email" type="email" value={managerEmail} maxLength={200} onChange={(event) => setManagerEmail(event.target.value)} placeholder="name@company.com" /></div>
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2"><div><Label>Additional hiring contacts (optional)</Label><p className="text-xs text-slate-600">Names and mobile numbers required for each added contact; email optional.</p></div><Button type="button" variant="secondary" onClick={() => setHiringContacts((items) => items.length < 10 ? [...items, { name: '', phone: '' }] : items)} disabled={hiringContacts.length >= 10}>+ Add contact</Button></div>
-          {hiringContacts.map((item, index) => <div key={index} className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-white p-2">
-            <Input value={item.name} onChange={(event) => setHiringContacts((items) => items.map((contact, i) => i === index ? { ...contact, name: event.target.value } : contact))} placeholder="Hiring name" aria-label={`Additional hiring name ${index + 1}`} />
-            <Input value={item.designation ?? ''} onChange={(event) => setHiringContacts((items) => items.map((contact, i) => i === index ? { ...contact, designation: event.target.value } : contact))} placeholder="Designation (optional)" aria-label={`Additional hiring designation ${index + 1}`} />
-            <Input type="tel" inputMode="numeric" value={item.phone} onChange={(event) => setHiringContacts((items) => items.map((contact, i) => i === index ? { ...contact, phone: event.target.value } : contact))} placeholder="10-digit mobile number" aria-label={`Additional hiring mobile ${index + 1}`} />
-            <div className="flex gap-2"><Input type="email" value={item.email ?? ''} onChange={(event) => setHiringContacts((items) => items.map((contact, i) => i === index ? { ...contact, email: event.target.value } : contact))} placeholder="Email (optional)" aria-label={`Additional hiring email ${index + 1}`} /><Button type="button" variant="ghost" onClick={() => setHiringContacts((items) => items.filter((_, i) => i !== index))}>Remove</Button></div>
-          </div>)}
-        </div>
-        <div>
-          <Label htmlFor="suggest-role">Role/Position <span className="text-rose-700">*</span></Label>
-          <Select id="suggest-role" value={manualRole ? '__other__' : category} onChange={(event) => {
-            if (event.target.value === '__other__') { setManualRole(true); setCategory('Field') }
-            else { setManualRole(false); setCustomRole(''); setCategory(event.target.value as Exclude<Job['category'], 'All'>) }
-            setRoleError(null)
-          }}>
-            {CATEGORIES.filter((item) => item !== 'All' && item !== 'Field').map((item) => <option key={item} value={item}>{item}</option>)}
-            <option value="__other__">Other — enter manually</option>
-          </Select>
-          {manualRole && <Input className="mt-2" aria-label="Enter custom Role/Position" value={customRole} maxLength={80} onChange={(event) => { setCustomRole(event.target.value); setRoleError(null) }} placeholder="e.g. Key Account Manager" />}
-          {roleError && <p role="alert" className="mt-1 text-xs font-bold text-rose-700">{roleError}</p>}
-        </div>
-        <div><Label htmlFor="suggest-city">City <span className="text-rose-700">*</span></Label><Input id="suggest-city" value={location} maxLength={120} onChange={(event) => setLocation(event.target.value)} placeholder="e.g. Bengaluru" /></div>
-        <div><Label htmlFor="suggest-phone">Hiring contact mobile <span className="text-rose-700">*</span></Label><Input id="suggest-phone" type="tel" inputMode="numeric" value={contact} maxLength={16} onChange={(event) => { setContact(event.target.value); setPhoneError(null) }} placeholder="10-digit Indian mobile number" aria-invalid={phoneError ? true : undefined} />{phoneError && <p role="alert" className="mt-1 text-xs font-bold text-rose-700">{phoneError}</p>}</div>
-        <p className="text-xs text-slate-500">Fields marked * are required. Your suggestion stays private while pending review.</p>
-        {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-semibold text-rose-800">{error}</p>}
-        <div className="flex gap-2"><Button type="button" variant="secondary" className="flex-1" disabled={busy} onClick={() => { reset(); onClose() }}>Cancel</Button><Button type="button" className="flex-1" disabled={busy} onClick={() => { void submit() }}>{busy ? 'Sending…' : 'Submit for admin approval'}</Button></div>
+  const star = <span className="text-rose-700" aria-label="required"> *</span>
+  const fieldClass = (key: string) => fieldErrors[key] ? 'border-red-500 bg-red-50 text-red-900 focus:border-red-600 focus:ring-red-500/15' : ''
+  const warning = (key: string) => fieldErrors[key] ? <p role="alert" className="mt-1 text-xs font-bold text-red-700">⚠ {fieldErrors[key]}</p> : null
+  const renderField = (field: VacancyField, required: boolean) => {
+    const value = values[field.key] ?? ''
+    const props = { id: `vacancy-${field.key}`, className: fieldClass(field.key), 'aria-invalid': Boolean(fieldErrors[field.key]), value, onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setValue(field.key, event.target.value) }
+    return <div key={`${field.key}-${required ? 'required' : 'optional'}`} className={field.kind === 'textarea' ? 'sm:col-span-2' : ''}>
+      <Label htmlFor={props.id}>{field.label}{required ? star : null}</Label>
+      {field.kind === 'multi' ? <><Select {...props} multiple value={value.split(',').map((item) => item.trim()).filter(Boolean)} onChange={(event) => setValue(field.key, Array.from(event.target.selectedOptions, (option) => option.value).join(', '))}>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</Select><p className="text-[11px] text-slate-500">Choose one or more options.</p></>
+        : field.kind === 'select' ? <Select {...props}><option value="">Select {field.label.toLowerCase()}</option>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</Select>
+        : field.kind === 'textarea' ? <Textarea {...props} maxLength={2000} rows={4} placeholder={field.placeholder ?? field.label} />
+        : <Input {...props} type={field.kind === 'email' ? 'email' : field.kind === 'tel' ? 'tel' : 'text'} inputMode={field.kind === 'tel' ? 'numeric' : undefined} maxLength={field.key === 'phone' ? 16 : field.kind === 'email' ? 200 : 240} placeholder={field.placeholder ?? field.label} />}
+      {warning(field.key)}
+    </div>
+  }
+
+  return <Modal open={open} onClose={() => { if (!busy) { reset(); onClose() } }} title={editing ? 'Edit Your Vacancy' : 'Post New Vacancy'} wide>
+    <div className="space-y-3">
+      <div><Label htmlFor="vacancy-category">Category{star}</Label><Select id="vacancy-category" value={category} onChange={(event) => { const next = event.target.value; if (isVacancyCategory(next)) { setCategory(next); setFieldErrors({}); setError(null) } }}><option value="">Select category</option>{VACANCY_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}</Select></div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {UNIVERSAL_REQUIRED.map((field) => renderField(field, true))}
+        {UNIVERSAL_OPTIONAL.map((field) => <div key={field.key} className="sm:col-span-2">{renderField(field, false)}</div>)}
+        {config.required.map((field) => renderField(field, true))}
       </div>
-    </Modal>
-  )
+      <details className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer font-bold text-slate-800">Add More Details (Optional)</summary>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">{optionalFields.map((field) => renderField(field, false))}</div>
+      </details>
+      {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-semibold text-rose-800">{error}</p>}
+      <div className="flex gap-2"><Button type="button" variant="secondary" className="flex-1" disabled={busy} onClick={() => { reset(); onClose() }}>Cancel</Button><Button type="button" className="flex-1" disabled={busy} onClick={() => { void submit() }}>{busy ? (editing ? 'Saving…' : 'Submitting…') : (editing ? 'Save changes' : 'Submit vacancy')}</Button></div>
+    </div>
+  </Modal>
 }

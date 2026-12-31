@@ -10,8 +10,8 @@
  * SCREENSHOTS.md.
  *
  * Every number on the Plans screen comes from the live catalog (billing_plans:
- * p5 Rs 19 / 1 day … p365 Rs 1799 / 1 year), so the listing can never advertise
- * a price Google Play does not charge.
+ * 1-day, 10-day, 15-day and 30-day passes), so the listing does not advertise
+ * retired long-duration options.
  */
 import { writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
@@ -451,14 +451,14 @@ const plans = frame([
   planRow(500, { title: '1 Day Trial', days: '1 day of access', price: '₹19' }),
   planRow(796, { title: '15 Days Pro', days: '15 days of access', price: '₹149', popular: true }),
   planRow(1092, { title: '30 Days Standard', days: '30 days of access', price: '₹249' }),
-  planRow(1380, { title: '1 Year Ultimate', days: '365 days of access', price: '₹1799' }),
+
 
   rect(32, 1662, W - 64, 226, { r: 26, fill: C.white, stroke: C.line }),
   text(64, 1718, 'Every pass includes', { size: 30, weight: 700 }),
   ...[
     'Company, manager, email and both contact numbers',
     'One-tap Apply with your profile and resume ready',
-    '10, 90 and 180-day passes are in the app too',
+    '10, 15 and 30-day passes are available too',
   ].flatMap((line, index) => [
     circle(74, 1758 + index * 36, 5, C.brand),
     text(94, 1768 + index * 36, line, { size: 24, weight: 500, fill: C.body }),

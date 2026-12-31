@@ -3,7 +3,7 @@
 -- Why this file exists: the Undo button in the admin panel only worked while
 -- the tombstone still carried the vacancy. Two paths broke that:
 --
---   * `employee_delete_vacancy()` rebuilt the row from eight fields, throwing
+--   * the old delete RPC rebuilt the row from eight fields, throwing
 --     away the description, salary, contact and every other column;
 --   * any client that predates the tombstone change wrote `{deleted: true}` on
 --     its own and lost the rest.
@@ -14,9 +14,37 @@
 -- After this migration a delete can never lose the body again, whatever writes
 -- it, and restoring is one audited server call instead of a client-side update.
 --
--- Run after supabase/vacancy_team.sql.
+-- Run after the active vacancy posting migration.
 
 BEGIN;
+
+-- The administrator audit/restore ledger is a vacancy capability, not a team
+-- feature. Define it here so fresh projects no longer need the retired team
+-- setup migration to create it.
+CREATE TABLE IF NOT EXISTS public.vacancy_audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  action text NOT NULL CHECK (action IN ('added', 'deleted', 'restored')),
+  vacancy_id text NOT NULL,
+  title text NOT NULL DEFAULT '',
+  company text NOT NULL DEFAULT '',
+  category text NOT NULL DEFAULT '',
+  role_position text NOT NULL DEFAULT '',
+  location text NOT NULL DEFAULT '',
+  actor_role text NOT NULL CHECK (actor_role IN ('admin', 'system', 'earlier')),
+  actor_email text NOT NULL DEFAULT '',
+  reason text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT vacancy_audit_reason_check
+    CHECK (action IN ('added', 'restored') OR (reason IS NOT NULL AND btrim(reason) <> ''))
+);
+CREATE INDEX IF NOT EXISTS vacancy_audit_created_idx ON public.vacancy_audit (created_at DESC);
+CREATE INDEX IF NOT EXISTS vacancy_audit_vacancy_idx ON public.vacancy_audit (vacancy_id, action);
+ALTER TABLE public.vacancy_audit ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS admin_read_vacancy_audit ON public.vacancy_audit;
+CREATE POLICY admin_read_vacancy_audit ON public.vacancy_audit
+  FOR SELECT TO authenticated USING (public.is_app_admin());
+REVOKE ALL ON public.vacancy_audit FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.vacancy_audit TO authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 1. A tombstone keeps the whole row.
@@ -45,55 +73,10 @@ CREATE TRIGGER vacancies_keep_body
   FOR EACH ROW EXECUTE FUNCTION public.vacancies_keep_body();
 
 -- ---------------------------------------------------------------------------
--- 2. The team delete says what it means: tombstone flags over the old body.
--- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.employee_delete_vacancy(p_id text, p_reason text)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public, auth
-AS $$
-DECLARE
-  caller_email text := coalesce(auth.jwt() ->> 'email', '');
-  now_ms bigint := floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint;
-  reason_text text := btrim(coalesce(p_reason, ''));
-  current_row public.vacancies%ROWTYPE;
-BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can delete vacancies.' USING ERRCODE = '42501';
-  END IF;
-  IF length(reason_text) < 5 OR length(reason_text) > 300 THEN
-    RAISE EXCEPTION 'Give a reason for the deletion (5 to 300 characters).' USING ERRCODE = '22023';
-  END IF;
-
-  SELECT * INTO current_row FROM public.vacancies WHERE id = p_id FOR UPDATE;
-  IF NOT FOUND OR coalesce(current_row.data ->> 'deleted', 'false') = 'true' THEN
-    RAISE EXCEPTION 'This vacancy is already deleted or no longer exists.' USING ERRCODE = 'P0002';
-  END IF;
-
-  -- Keep the whole vacancy so it can be restored; only the flags change.
-  UPDATE public.vacancies
-  SET data = current_row.data || jsonb_build_object(
-        'deleted', true,
-        'deletedAt', now_ms,
-        'deleteReason', reason_text,
-        'deletedBy', caller_email
-      ),
-      synced_at = now()
-  WHERE id = p_id;
-
-  RETURN jsonb_build_object('id', p_id, 'deleted', true);
-END;
-$$;
-REVOKE ALL ON FUNCTION public.employee_delete_vacancy(text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.employee_delete_vacancy(text, text) TO authenticated;
-
--- ---------------------------------------------------------------------------
 -- 3. The audit log learns to say "restored".
 -- ---------------------------------------------------------------------------
 DO $$
-DECLARE
-  constraint_row record;
+DECLARE constraint_row record;
 BEGIN
   FOR constraint_row IN
     SELECT conname FROM pg_constraint
@@ -106,8 +89,7 @@ BEGIN
 END
 $$;
 ALTER TABLE public.vacancy_audit
-  ADD CONSTRAINT vacancy_audit_action_check
-  CHECK (action IN ('added', 'deleted', 'restored'));
+  ADD CONSTRAINT vacancy_audit_action_check CHECK (action IN ('added', 'deleted', 'restored'));
 ALTER TABLE public.vacancy_audit
   ADD CONSTRAINT vacancy_audit_reason_check
   CHECK (action IN ('added', 'restored') OR (reason IS NOT NULL AND btrim(reason) <> ''));
@@ -127,7 +109,6 @@ DECLARE
 BEGIN
   actor_role_value := CASE
     WHEN public.is_app_admin() THEN 'admin'
-    WHEN public.is_vacancy_editor() THEN 'vacancy_editor'
     ELSE 'system'
   END;
 
@@ -190,7 +171,7 @@ DECLARE
   current_row public.vacancies%ROWTYPE;
   restored jsonb;
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_app_admin() OR public.is_vacancy_editor()) THEN
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
     RAISE EXCEPTION 'Only an administrator can restore a deleted vacancy.' USING ERRCODE = '42501';
   END IF;
   IF coalesce(btrim(p_id), '') = '' THEN

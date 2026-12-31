@@ -1,8 +1,6 @@
 -- Vacancy extraction fields and server-side duplicate review.
--- Run AFTER vacancy_team.sql and secure_jobs.sql in the SAME Supabase project.
--- Admins must have the existing AAL2/MFA session; vacancy_editor accounts may
--- check/post through the role-scoped functions. No user-facing RPC can inspect
--- this duplicate data.
+-- Run after secure_jobs.sql in the SAME Supabase project.
+-- Only administrators may inspect duplicate summaries or post vacancies.
 
 BEGIN;
 
@@ -37,7 +35,7 @@ BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Sign in to check vacancy duplicates.' USING ERRCODE = '28000';
   END IF;
-  IF NOT (public.is_app_admin() OR public.is_vacancy_editor()) THEN
+  IF NOT (public.is_app_admin()) THEN
     RAISE EXCEPTION 'Only an administrator or vacancy employee can check duplicates.' USING ERRCODE = '42501';
   END IF;
   IF p_fields IS NULL OR jsonb_typeof(p_fields) <> 'object' THEN
@@ -142,7 +140,7 @@ REVOKE ALL ON FUNCTION public.check_vacancy_duplicates(jsonb, text) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.check_vacancy_duplicates(jsonb, text) TO authenticated;
 
 -- Keep employee-created vacancies' new public fields in the trusted insert.
-CREATE OR REPLACE FUNCTION public.employee_post_vacancy(p_fields jsonb)
+CREATE OR REPLACE FUNCTION public.admin_post_vacancy(p_fields jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -162,8 +160,8 @@ DECLARE
     'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'
   ];
 BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can post vacancies.' USING ERRCODE = '42501';
+  IF auth.uid() IS NULL OR NOT (public.is_app_admin()) THEN
+    RAISE EXCEPTION 'Only an administrator can post vacancies.' USING ERRCODE = '42501';
   END IF;
 
   v_title := btrim(coalesce(p_fields ->> 'title', ''));
@@ -232,36 +230,6 @@ $$;
 
 -- The employee vacancy list may show the new non-confidential fields, but
 -- continues to withhold manager/contact data and the description.
-CREATE OR REPLACE FUNCTION public.employee_list_vacancies()
-RETURNS SETOF jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = pg_catalog, public, auth
-AS $$
-BEGIN
-  IF auth.uid() IS NULL OR NOT (public.is_vacancy_editor() OR public.is_app_admin()) THEN
-    RAISE EXCEPTION 'Only a vacancy team account can list vacancies here.' USING ERRCODE = '42501';
-  END IF;
-
-  RETURN QUERY
-  SELECT jsonb_build_object(
-      'id', v.id,
-      'title', v.data ->> 'title',
-      'company', v.data ->> 'company',
-      'location', v.data ->> 'location',
-      'category', v.data ->> 'category',
-      'qualification', v.data ->> 'qualification',
-      'ageLimit', v.data ->> 'ageLimit',
-      'vacancyCount', v.data ->> 'vacancyCount',
-      'postedAt', CASE WHEN v.data ->> 'postedAt' ~ '^[0-9]{1,13}$' THEN (v.data ->> 'postedAt')::bigint ELSE 0 END,
-      'postedBy', coalesce(v.data ->> 'postedBy', '')
-    )
-  FROM public.vacancies AS v
-  WHERE coalesce(v.data ->> 'deleted', 'false') <> 'true'
-  ORDER BY CASE WHEN v.data ->> 'postedAt' ~ '^[0-9]{1,13}$' THEN (v.data ->> 'postedAt')::bigint ELSE 0 END DESC
-  LIMIT 500;
-END;
-$$;
 
 -- Public job details remain safe: these new eligibility fields are public,
 -- while the five existing manager/company contact fields stay subscriber-only.

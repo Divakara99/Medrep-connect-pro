@@ -37,11 +37,6 @@ export function isAdmin(metadata: Record<string, unknown> | null | undefined): b
     || metadata?.is_admin === 'true'
 }
 
-/** Vacancy team logins: created by an administrator, post and delete only. */
-export function isVacancyEditor(metadata: Record<string, unknown> | null | undefined): boolean {
-  return metadata?.role === 'vacancy_editor'
-}
-
 /**
  * The administrator gate shared by every admin Edge Function.
  *

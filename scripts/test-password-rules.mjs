@@ -12,14 +12,14 @@ import {
 /**
  * Password policy (src/data/passwordRules.ts) — owner decision:
  *   - EVERY account needs at least 6 characters: job seekers, administrators
- *     and vacancy-team accounts alike (6–10 work, longer stays valid, no max).
- *   - This includes an admin / vacancy-team account that resets its password
+ *     and administrator accounts alike (6–10 work, longer stays valid, no max).
+ *   - This includes an administrator account that resets its password
  *     through the JOB-SEEKER page: the minimum is resolved from the account's
  *     actual role (minimumForAccount), and both roles resolve to 6, so no page
  *     can demand a different length than another.
  */
 assert.equal(MIN_USER_PASSWORD_LENGTH, 6, 'job-seeker minimum is 6')
-assert.equal(MIN_STAFF_PASSWORD_LENGTH, 6, 'admin and vacancy-team minimum is also 6')
+assert.equal(MIN_STAFF_PASSWORD_LENGTH, 6, 'administrator minimum is also 6')
 assert.equal(minimumForAccount(false), 6, 'job seeker resolves to 6')
 assert.equal(minimumForAccount(true), 6, 'staff on any page resolves to 6')
 assert.equal(userPasswordError('12345'), 'Password must be at least 6 characters.')
@@ -51,4 +51,4 @@ for (const length of [11, 12, 20, 40, 64, 72]) {
 assert.equal(userPasswordError('123456'), null)
 assert.equal(passwordLengthError('      ', 6), null)
 
-console.log('password rules: 6-character minimum for every account (job seeker, admin, vacancy team — on every page), no maximum — passed')
+console.log('password rules: 6-character minimum for every account (job seeker and admin — on every page), no maximum — passed')

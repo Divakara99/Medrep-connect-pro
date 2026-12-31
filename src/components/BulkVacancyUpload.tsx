@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react'
 import { addJob, CATEGORIES, type Job } from '../data/jobs'
-import { teamBulkPostVacancies } from '../data/vacancyTeam'
 import { findConfidentialContact } from '../data/jobDescription'
-import { digitsOnly, mobileNumberProblem, normalizeIndianMobile, normalizeIndianMobileList, requiredHeadquartersProblem } from '../data/vacancyRules'
+import { digitsOnly, mobileNumberProblem, normalizeIndianMobile, normalizeIndianMobileList } from '../data/vacancyRules'
 import { parseCsv, type VacancyCsvRow } from '../data/vacancyCsv'
 import { checkVacancyDuplicates, type VacancyDuplicateFields } from '../data/vacancyDuplicates'
 import { downloadTemplateInAndroid } from '../data/nativeDownloads'
@@ -50,7 +49,9 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
   if (!title) errors.push('Title is required.')
   if (!company) errors.push('Company is required.')
   if (!location) errors.push('City is required.')
-  if (!rolePosition) errors.push('Role/Position is required.')
+  if (!row.manager.trim()) errors.push('Hiring contact name is required.')
+  if (!row.managerDesignation.trim()) errors.push('Hiring person type is required.')
+  if (!rolePosition) errors.push('Category / Role/Position is required.')
   if (rolePosition && !validCategory) {
     if (rolePosition.length < 2 || rolePosition.length > 80) errors.push('Role/Position must be 2 to 80 characters.')
     if (findConfidentialContact(rolePosition)) errors.push('Role/Position cannot contain contact details.')
@@ -67,12 +68,19 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
   })
   if (hiringContacts.length > 10) errors.push('Add no more than 10 additional hiring contacts.')
   hiringContacts.forEach((contact, contactIndex) => {
-    if (!contact.name || mobileNumberProblem(contact.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(contact.phone))) errors.push(`Additional contact ${contactIndex + 1} must include a name and valid mobile number.`)
+    if (!contact.name || !contact.designation || mobileNumberProblem(contact.phone) || !/^[6-9]\d{9}$/.test(normalizeIndianMobile(contact.phone))) errors.push(`Additional contact ${contactIndex + 1} must include a name, hiring person type and valid mobile number.`)
     if (contact.email && !emailPattern.test(contact.email)) errors.push(`Additional contact ${contactIndex + 1} email is not valid.`)
   })
   const hqEntries = row.hq.split(/[;\r\n]+/).map((entry) => entry.trim()).filter(Boolean)
-  const hqProblem = requiredHeadquartersProblem(savedCategory ?? '', hqEntries)
-  if (hqProblem) errors.push(`HQ: ${hqProblem}`)
+  if (!hqEntries.length) errors.push('At least one HQ is required.')
+  if (hqEntries.join('\n').length > 120) errors.push('Combined HQ entries must stay within 120 characters.')
+  if (!row.division.trim()) errors.push('Division is required.')
+  if (!row.salary.trim()) errors.push('Salary is required.')
+  if (!row.experience.trim()) errors.push('Experience is required.')
+  if (!row.qualification.trim()) errors.push('Qualification is required.')
+  if (!row.ageLimit.trim()) errors.push('Age limit is required; use "Not specified" if unknown.')
+  if (!row.vacancyCount.trim()) errors.push('Number of vacancies is required.')
+  if (row.description.trim().length < 5) errors.push('Job description is required (at least 5 characters).')
   const descriptionProblem = findConfidentialContact(row.description)
   if (descriptionProblem) errors.push(descriptionProblem)
 
@@ -115,7 +123,7 @@ function prepareRow(row: VacancyCsvRow, index: number): PreparedRow {
 }
 
 /** CSV template parser and one-click batch posting for admins. */
-export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: (count: number) => Promise<void>; mode?: 'admin' | 'team' }) {
+export function BulkVacancyUpload({ onComplete }: { onComplete: (count: number) => Promise<void> }) {
   const [rows, setRows] = useState<PreparedRow[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState('')
@@ -186,17 +194,6 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
       }
       const selectedRows = rows.filter((row) => row.selected && !row.posted)
       if (selectedRows.some((row) => !row.draft || row.errors.length > 0)) throw new Error('Fix selected invalid rows before publishing.')
-      if (mode === 'team') {
-        for (let offset = 0; offset < selectedRows.length; offset += 50) {
-          const chunk = selectedRows.slice(offset, offset + 50)
-          const result = await teamBulkPostVacancies(chunk.map((row) => row.draft as JobDraft), 'csv_bulk', 21)
-          if (!result.ok) throw new Error(result.error)
-          completed += chunk.length
-          const doneNumbers = new Set(chunk.map((row) => row.rowNumber))
-          setRows((current) => current.map((row) => doneNumbers.has(row.rowNumber) ? { ...row, posted: true, selected: false } : row))
-          setUploaded(completed)
-        }
-      } else {
         for (const row of selectedRows) {
           const draft = row.draft as JobDraft
           try {
@@ -209,7 +206,6 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
             throw new Error(`Uploaded ${completed} vacancies so far. CSV row ${row.rowNumber} failed: ${reason} You can retry selected rows.`)
           }
         }
-      }
       await onComplete(completed - startingUploaded)
       setDuplicateWarnings([])
       setDuplicatesApproved(false)
@@ -251,7 +247,7 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
       />
       <details className="text-[11px] leading-snug text-slate-500">
         <summary className="cursor-pointer font-semibold text-brand-800">CSV rules and file limit</summary>
-        <p className="mt-1">Keep Contact number, Alternate contact and Manager email in separate columns; enter one number per phone column. Additional hiring contacts use Name | Designation | Phone | Email, separated by semicolons; email and designation may be blank. Separate multiple HQs with semicolons. HQ is required for MR/ABM under the current posting rules, and optional for other categories. Maximum {MAX_ROWS} vacancies per file.</p>
+        <p className="mt-1">Keep Contact number, Manager email and Alternate contact in separate columns, in that order; enter one number per phone column. Additional hiring contacts use Name | Designation | Phone | Email, separated by semicolons; name, designation and phone are required for each added contact. Email may be blank. Separate multiple HQs with semicolons; at least one HQ is required for every category. Maximum {MAX_ROWS} vacancies per file.</p>
       </details>
       {fileName && <p className="truncate text-xs font-semibold text-slate-700">Selected: {fileName}</p>}
       {rows.length > 0 && (
@@ -284,7 +280,7 @@ export function BulkVacancyUpload({ onComplete, mode = 'admin' }: { onComplete: 
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5">
                 {([
                   ['title', 'Title'], ['company', 'Company'], ['rolePosition', 'Role/Position'], ['manager', 'Contact name'], ['managerDesignation', 'Contact designation'],
-                  ['contact', 'Contact number'], ['alternateContact', 'Alternate contact'], ['managerEmail', 'Manager email'], ['additionalContacts', 'Additional hiring contacts (Name | Designation | Phone | Email; …)'], ['city', 'City'], ['hq', 'HQ / Area'],
+                  ['contact', 'Contact number'], ['managerEmail', 'Manager email'], ['alternateContact', 'Alternate contact'], ['additionalContacts', 'Additional hiring contacts (Name | Designation | Phone | Email; …)'], ['city', 'City'], ['hq', 'HQ / Area'],
                 ] as const).map(([key, label]) => (
                   <label key={key} className="min-w-0 text-[10px] font-semibold text-slate-600">{label}
                     <input value={row.source[key]} disabled={row.posted} onChange={(event) => updateRow(row.rowNumber, key, event.target.value)} aria-label={`CSV row ${row.rowNumber} ${label}`} className="mt-0.5 w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100" />

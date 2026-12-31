@@ -1,5 +1,5 @@
 /**
- * Pure rules for the vacancy team and the admin payments view. No imports, so
+ * Pure vacancy and admin payments rules. No imports, so
  * they can be tested directly in Node (scripts/test-vacancy-rules.mjs) and the
  * screens cannot drift from them.
  */
@@ -92,9 +92,8 @@ export function mobileNumberProblem(raw: string, options: { optional?: boolean }
   return `Enter a ${MOBILE_DIGITS}-digit mobile number — digits only.`
 }
 
-// The team-posting RPC caps this public HQ field at 120 characters. Keep the
-// admin and team forms on the same contract while representing multiple HQs
-// as newline-separated values in the existing `hq` text field.
+// The vacancy posting contract caps this public HQ field at 120 characters.
+// Multiple HQs are represented as newline-separated values in the existing field.
 export const MAX_HQ_TEXT_LENGTH = 120
 
 export function parseHeadquarters(raw?: string): string[] {
@@ -122,81 +121,6 @@ export function requiredHeadquartersProblem(category: string, entries: readonly 
   if (!isPharmaSalesCategory(category)) return null
   if (!serializeHeadquarters(entries)) return 'Enter at least one HQ for MR and ABM vacancies.'
   return headquartersProblem(entries)
-}
-
-export type ActorRole = 'admin' | 'vacancy_editor' | 'system' | 'earlier'
-
-export type AuditRow = {
-  id: number
-  action: 'added' | 'deleted'
-  vacancyId: string
-  title: string
-  company: string
-  location: string
-  category: string
-  rolePosition: string
-  actorRole: ActorRole
-  actorEmail: string
-  reason: string | null
-  createdAt: number
-}
-
-/** Plain words for who did something, shown in the admin activity tables. */
-export function actorLabel(row: Pick<AuditRow, 'actorRole' | 'actorEmail'>): string {
-  switch (row.actorRole) {
-    case 'admin': return 'Admin'
-    case 'vacancy_editor': return row.actorEmail || 'Vacancy team'
-    case 'earlier': return 'Before tracking'
-    default: return 'System'
-  }
-}
-
-export type ActivitySummary = {
-  added: number
-  deleted: number
-  addedByTeam: number
-  deletedByTeam: number
-  byActor: { label: string; role: ActorRole; added: number; deleted: number }[]
-  reasons: { reason: string; count: number }[]
-}
-
-/** Totals, per-person counts and deletion reasons, most frequent first. */
-export function summarizeActivity(rows: AuditRow[]): ActivitySummary {
-  const actors = new Map<string, { label: string; role: ActorRole; added: number; deleted: number }>()
-  const reasons = new Map<string, number>()
-  let added = 0
-  let deleted = 0
-  let addedByTeam = 0
-  let deletedByTeam = 0
-
-  for (const row of rows) {
-    const label = actorLabel(row)
-    const key = `${row.actorRole}|${label}`
-    const entry = actors.get(key) ?? { label, role: row.actorRole, added: 0, deleted: 0 }
-    if (row.action === 'added') {
-      added += 1
-      entry.added += 1
-      if (row.actorRole === 'vacancy_editor') addedByTeam += 1
-    } else {
-      deleted += 1
-      entry.deleted += 1
-      if (row.actorRole === 'vacancy_editor') deletedByTeam += 1
-      const reason = row.reason?.trim() || 'No reason recorded'
-      reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
-    }
-    actors.set(key, entry)
-  }
-
-  return {
-    added,
-    deleted,
-    addedByTeam,
-    deletedByTeam,
-    byActor: [...actors.values()].sort((a, b) => (b.added + b.deleted) - (a.added + a.deleted) || a.label.localeCompare(b.label)),
-    reasons: [...reasons.entries()]
-      .map(([reason, count]) => ({ reason, count }))
-      .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
-  }
 }
 
 // ---------------------------------------------------------------------------

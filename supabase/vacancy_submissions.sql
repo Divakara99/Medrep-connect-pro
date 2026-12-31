@@ -119,7 +119,7 @@ BEGIN
   IF current_submission.status <> 'pending' THEN RAISE EXCEPTION 'This submission has already been reviewed.' USING ERRCODE='22023'; END IF;
 
   IF p_decision='approve' THEN
-    posted := public.employee_post_vacancy_from_source(current_submission.data,'manual',21);
+    posted := public.admin_post_vacancy_from_source(current_submission.data,'manual',21);
     published_id := posted->>'id';
     UPDATE public.vacancy_submissions
     SET status='approved', reviewed_at=now(), reviewed_by=auth.uid(), review_note=note_text, published_vacancy_id=published_id

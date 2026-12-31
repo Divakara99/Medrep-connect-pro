@@ -1,5 +1,5 @@
 import { hasVerifiedAal2 } from './supabase.ts'
-import { adminAccessAllowed, isAdmin, isVacancyEditor } from './http.ts'
+import { adminAccessAllowed, isAdmin } from './http.ts'
 
 const userId = '11111111-1111-4111-8111-111111111111'
 
@@ -32,7 +32,4 @@ Deno.test('roles are read from trusted app_metadata only', () => {
   if (!isAdmin({ is_admin: 'true' })) throw new Error('is_admin=true is an administrator')
   if (isAdmin({ role: 'user' })) throw new Error('a normal user is not an administrator')
   if (isAdmin(null)) throw new Error('no metadata is not an administrator')
-  if (!isVacancyEditor({ role: 'vacancy_editor' })) throw new Error('vacancy_editor is the team role')
-  if (isVacancyEditor({ role: 'admin' })) throw new Error('an administrator is not a vacancy editor')
-  if (isVacancyEditor({ role: 'user' })) throw new Error('a job seeker is not a vacancy editor')
 })

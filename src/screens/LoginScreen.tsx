@@ -32,7 +32,7 @@ export function LoginScreen({ onAuthed, recoveryMode = false }: { onAuthed: () =
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  // An admin / vacancy-team member can land on THIS page from a reset email
+  // An administrator can land on THIS page from a reset email
   // (the email link does not know which portal they use). The minimum is
   // resolved from the recovery session's real role, never assumed from the
   // page — both rules are 6 today, and this keeps it correct if staff ever
@@ -239,11 +239,8 @@ export function LoginScreen({ onAuthed, recoveryMode = false }: { onAuthed: () =
           </form>
         </section>
 
-        <div className="mt-3 grid w-full grid-cols-2 items-stretch gap-1.5">
+        <div className="mt-3 flex w-full justify-center">
           <HowToUseVideoButton className="min-h-9 min-w-0 gap-1.5 rounded-xl px-1.5 py-1 text-[11px] font-extrabold !leading-tight !bg-white !text-[#073b7d] !ring-white [&_svg]:h-4 [&_svg]:w-4" />
-          <a href="/?portal=vacancy" className="inline-flex min-h-9 min-w-0 items-center justify-center rounded-xl border-2 border-white bg-white px-1.5 py-1 text-center text-[11px] font-extrabold leading-tight text-[#073b7d] shadow-sm transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-blue-700">
-            Employee login
-          </a>
         </div>
         <div className="mt-2"><CreatorCredit variant="dark" size="sm" /></div>
         <footer className="mt-3 w-full text-center">

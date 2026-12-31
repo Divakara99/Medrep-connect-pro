@@ -1,5 +1,5 @@
 import type { AuthChangeEvent, User as SupabaseUser } from '@supabase/supabase-js'
-import { callEdgeFunction, hasAdminRole, hasVacancyRole, supabase } from './supabase'
+import { callEdgeFunction, hasAdminRole, supabase } from './supabase'
 import { adminMfaRequired, isMfaVerifiedSession } from './mfa'
 import { MIN_STAFF_PASSWORD_LENGTH, MIN_USER_PASSWORD_LENGTH, passwordLengthError } from './passwordRules'
 import { passwordResetRedirectTo } from './platform'
@@ -23,7 +23,6 @@ export type Session =
   | { kind: 'none' }
   | { kind: 'user'; userId: string }
   | { kind: 'admin' }
-  | { kind: 'vacancy' }
 
 export type AuthSnapshot = {
   session: Session
@@ -102,7 +101,6 @@ function snapshotFromSession(session: Awaited<ReturnType<typeof supabase.auth.ge
   const user = toUser(session.user)
   activeUser = user
   if (user.isAdmin) return { session: { kind: 'admin' }, user }
-  if (hasVacancyRole(session.user)) return { session: { kind: 'vacancy' }, user }
   return { session: { kind: 'user', userId: user.id }, user }
 }
 
@@ -132,11 +130,6 @@ export async function getAuthSnapshot(): Promise<AuthSnapshot> {
   if (error) throw error
   const snapshot = snapshotFromSession(data.session)
   if (!snapshot.user) return snapshot
-  if (snapshot.session.kind === 'vacancy') {
-    // Team logins have no subscription and no admin data; the vacancy portal
-    // checks what it needs through its own functions.
-    return snapshot
-  }
   if (snapshot.session.kind === 'admin') {
     // Admin data needs a verified authenticator — unless the owner switched the
     // sign-in code off, which the database's is_app_admin() honours as well. The
@@ -292,7 +285,7 @@ export async function loginUser(
   })
   if (error) return { ok: false, error: authErrorMessage(error.message) }
   if (!data.user) return { ok: false, error: 'Sign-in did not return an account. Please try again.' }
-  if (hasAdminRole(data.user) || hasVacancyRole(data.user)) {
+  if (hasAdminRole(data.user)) {
     activeUser = null
     await supabase.auth.signOut()
     // The public form should never advertise the restricted entry routes.
@@ -322,26 +315,6 @@ export async function loginAdmin(
   return { ok: true }
 }
 
-/** Vacancy team sign-in. Logins are created by the administrator only. */
-export async function loginVacancyTeam(
-  email: string,
-  password: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: email.trim().toLowerCase(),
-    password,
-  })
-  if (error) return { ok: false, error: authErrorMessage(error.message) }
-  if (!data.user || !hasVacancyRole(data.user)) {
-    activeUser = null
-    await supabase.auth.signOut()
-    return { ok: false, error: 'This login is not a vacancy team account. Ask the administrator for your login.' }
-  }
-
-  activeUser = toUser(data.user)
-  return { ok: true }
-}
-
 export async function resetPassword(email: string): Promise<{ ok: true } | { ok: false; error: string }> {
   // Inside the Android app window.location.origin is https://localhost, which
   // is not a usable email redirect. Reset emails from the app land on the
@@ -352,9 +325,9 @@ export async function resetPassword(email: string): Promise<{ ok: true } | { ok:
   return { ok: true }
 }
 
-/** True for administrator and vacancy-team accounts (trusted role claims). */
+/** True only for administrator accounts (trusted app_metadata role claim). */
 export function isStaffUser(user: Pick<SupabaseUser, 'app_metadata'> | null | undefined): boolean {
-  return hasAdminRole(user) || hasVacancyRole(user)
+  return hasAdminRole(user)
 }
 
 /**

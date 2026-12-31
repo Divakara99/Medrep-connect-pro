@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { unlockButtonLabel, type UnlockStage } from '../data/adConfig'
 import { Button, Badge, Modal } from './ui'
 import { descriptionPoints, rolePositionLabel, type Job } from '../data/jobs'
+import { CATEGORY_FIELDS, isVacancyCategory } from '../data/vacancyCategories'
 import { isPharmaSalesCategory, normalizeIndianMobile, normalizeWhatsAppNumber, parseHeadquarters } from '../data/vacancyRules'
 import type { ResumeRecord } from '../data/resume'
 import { resumeDownloadUrl } from '../data/resume'
@@ -136,15 +137,19 @@ export function JobDetail({
   const points = job ? descriptionPoints(job.description) : []
   const isPharmaRole = Boolean(job && isPharmaSalesCategory(job.category))
   const hqItems = job && isPharmaRole ? parseHeadquarters(job.hq) : []
+  const categoryFields = job && isVacancyCategory(job.category) ? CATEGORY_FIELDS[job.category] : null
+  const companyRelevant = categoryFields ? [...categoryFields.required, ...categoryFields.optional].some((field) => field.key === 'company_name') : true
+  const dynamicFields = [...(categoryFields?.required ?? []), ...(categoryFields?.optional ?? [])]
+    .filter((field) => !['salary', 'job_description', 'company_name', 'email'].includes(field.key))
+    .map((field) => ({ label: field.label, raw: job?.meta?.[field.key] }))
+    .filter((field) => field.raw !== null && field.raw !== undefined && (typeof field.raw !== 'string' || field.raw.trim().length > 0) && (!Array.isArray(field.raw) || field.raw.length > 0))
+    .map((field) => ({ label: field.label, value: Array.isArray(field.raw) ? field.raw.join(', ') : String(field.raw) }))
   const publicFields: { label: string; value: string; multiline?: boolean }[] = job
     ? [
         { label: 'Role', value: job.title },
         { label: 'City', value: job.location },
         ...(isPharmaRole ? [
-          ...hqItems.map((hq, index) => ({
-            label: hqItems.length > 1 ? `HQ ${index + 1}` : 'HQ',
-            value: hq,
-          })),
+          ...hqItems.map((hq, index) => ({ label: hqItems.length > 1 ? `HQ ${index + 1}` : 'HQ', value: hq })),
           { label: 'Division', value: job.division ?? '' },
         ] : []),
         { label: 'Experience', value: job.experience ?? '' },
@@ -152,6 +157,9 @@ export function JobDetail({
         { label: 'Age limit', value: job.ageLimit ?? '' },
         { label: 'Vacancies', value: job.vacancyCount ?? '' },
         { label: 'Salary', value: job.salary ?? '' },
+        ...dynamicFields,
+        ...(companyRelevant && companyUnlocked && job.meta?.company_name ? [{ label: 'Company', value: String(job.meta.company_name) }] : []),
+        ...(fullDetails && job.meta?.email ? [{ label: 'Email', value: String(job.meta.email) }] : []),
       ].filter((field) => field.value.trim())
     : []
 
@@ -161,7 +169,7 @@ export function JobDetail({
         <div className="space-y-4">
           <div className="flex items-start gap-3">
             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white grid place-items-center font-bold shrink-0">
-              {companyUnlocked && job.company ? job.company.slice(0, 2).toUpperCase() : '🔒'}
+              {companyRelevant ? (companyUnlocked && job.company ? job.company.slice(0, 2).toUpperCase() : '🔒') : rolePositionLabel(job).slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -169,7 +177,7 @@ export function JobDetail({
                 {job.pinned && <Badge color="amber">★ Pinned priority</Badge>}
               </div>
               <div className="text-sm text-slate-600 mt-1">
-                {companyUnlocked && job.company ? job.company : 'Company confidential'} · {timeAgo(job.postedAt)}
+                {companyRelevant ? (companyUnlocked && job.company ? job.company : 'Company confidential') : rolePositionLabel(job)} · {timeAgo(job.postedAt)}
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
                 📅 Posted on <span className="font-semibold text-slate-700">{postedOn(job.postedAt)}</span>
@@ -202,66 +210,62 @@ export function JobDetail({
             </div>
           )}
 
-          <div className="rounded-2xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200">
+          {points.length > 0 && <div className="rounded-2xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200">
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Job description</div>
               <Badge color="slate">Public</Badge>
             </div>
-            {points.length === 0 ? (
-              <div className="text-sm text-slate-500">No description provided.</div>
-            ) : (
-              <ul className="space-y-1.5">
-                {points.map((point, index) => (
-                  <li key={index} className="flex items-start gap-2 text-sm text-slate-800 leading-relaxed">
-                    <span aria-hidden className="text-brand-600 font-extrabold shrink-0 leading-relaxed">•</span>
-                    <span>{point}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+            <ul className="space-y-1.5">
+              {points.map((point, index) => (
+                <li key={index} className="flex items-start gap-2 text-sm text-slate-800 leading-relaxed">
+                  <span aria-hidden className="text-brand-600 font-extrabold shrink-0 leading-relaxed">•</span>
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </div>}
 
           {fullDetails && <VacancyPoster path={job.posterPath} />}
 
           <div className="rounded-2xl bg-slate-50/70 p-3.5 ring-1 ring-slate-200">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-              Hiring company & contact
+              {companyRelevant ? 'Hiring company & contact' : 'Hiring contact'}
             </div>
             {!fullDetails && companyUnlocked ? (
               <>
                 <div className="grid grid-cols-2 gap-2">
-                  <SensitiveValue label="Company name" value={job.company} />
+                  {companyRelevant && <SensitiveValue label="Company name" value={job.company} />}
                   <LockedValue label="Manager name" placeholder="Hiring Manager" />
-                  <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Contact number" placeholder="+91 90000 00000" />
+                  <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Manager alternate number" placeholder="+91 80000 00000" />
                   <LockedValue label="Additional hiring contacts" placeholder="Names and numbers" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Company name open ✓ for {unlockWindow.label} more. Hiring contacts remain private until full contact access is unlocked.
+                  {companyRelevant ? `Company name open ✓ for ${unlockWindow.label} more. ` : ''}Hiring contacts remain private until full contact access is unlocked.
                 </p>
               </>
             ) : !fullDetails ? (
               <>
                 <div className="grid grid-cols-2 gap-2">
-                  <LockedValue label="Company name" placeholder="Hidden Pharma Pvt Ltd" />
+                  {companyRelevant && <LockedValue label="Company name" placeholder="Confidential company" />}
                   <LockedValue label="Manager name" placeholder="Hiring Manager" />
-                  <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Contact number" placeholder="+91 90000 00000" />
+                  <LockedValue label="Manager email" placeholder="manager@company.com" />
                   <LockedValue label="Manager alternate number" placeholder="+91 80000 00000" />
                   <LockedValue label="Additional hiring contacts" placeholder="Names and numbers" />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  Company and all hiring contact details stay private until an eligible subscription or per-job unlock.
+                  Hiring contact details stay private until an eligible subscription or per-job unlock.
                 </p>
               </>
             ) : (
               <div className="grid grid-cols-2 gap-2 text-sm">
-                <SensitiveValue label="Company name" value={job.company} />
+                {companyRelevant && <SensitiveValue label="Company name" value={job.company} />}
                 <SensitiveValue label="Manager name" value={job.manager || ''} />
                 <Field label="Contact designation" value={job.managerDesignation || ''} />
-                <Field label="Manager email" value={job.managerEmail || ''} />
                 <SensitiveValue label="ABM/ASM number" value={job.contact || ''} />
+                <Field label="Manager email" value={job.managerEmail || ''} />
                 <SensitiveValue label="Manager alternate number" value={normalizeIndianMobile(job.managerAltPhone || '')} plus />
                 {(job.hiringContacts ?? []).map((contact, index) => <div key={`${contact.phone}-${index}`} className="col-span-2 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Hiring contact {index + 2}</div>
@@ -365,7 +369,7 @@ export function ApplyConfirmSheet({
   ] : []
   const hasEmail = emailOptions.length > 0
   const phoneOptions = job ? [
-    ...(job.contact ? [{ name: job.manager || 'Hiring contact', phone: job.contact }] : []),
+    ...((job.cleanedPhone || job.contact) ? [{ name: job.manager || 'Hiring contact', phone: job.cleanedPhone || job.contact || '' }] : []),
     ...(job.managerAltPhone ? [{ name: 'Alternate contact', phone: job.managerAltPhone }] : []),
     ...(job.hiringContacts ?? []).map((contact) => ({ name: contact.name, phone: contact.phone })),
   ].filter((item) => Boolean(normalizeWhatsAppNumber(item.phone))) : []

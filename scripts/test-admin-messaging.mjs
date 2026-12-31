@@ -7,8 +7,6 @@ import { MAX_ADDRESS_LENGTH, addressLine, addressProblem, addressSearchText } fr
  *
  *   * see the user's address in the Users table (and find a user by it),
  *   * send an announcement to everyone or to one account only,
- *   * create a vacancy-team login with the same 6-character rule as every
- *     other account,
  *   * and reach the server even when the browser's session token was stale.
  */
 
@@ -60,14 +58,6 @@ assert.doesNotMatch(toBlock, /'all'/, 'never silently to everyone')
 const sendPush = await readFile(new URL('../supabase/functions/send-push/index.ts', import.meta.url), 'utf8')
 assert.match(sendPush, /\.in\('email', notification\.target\)/, 'the push step honours the audience')
 
-// 5. Team login password: 6, like every other account -------------------------
-const teamAdmin = await readFile(new URL('../src/components/VacancyTeamAdmin.tsx', import.meta.url), 'utf8')
-assert.match(teamAdmin, /Password \(6\+ characters\)/, 'the create form asks for 6')
-assert.match(teamAdmin, /New password \(6\+ characters\)/, 'the reset form asks for 6')
-assert.doesNotMatch(teamAdmin, /12\+ characters/, 'the old 12-character wording is gone')
-const teamFunction = await readFile(new URL('../supabase/functions/admin-manage-employees/index.ts', import.meta.url), 'utf8')
-assert.match(teamFunction, /password\.length < 6/, 'the server enforces the same 6')
-
 // 6. A stale session is refreshed, not blamed on the admin --------------------
 const supabaseModule = await readFile(new URL('../src/data/supabase.ts', import.meta.url), 'utf8')
 const callStart = supabaseModule.indexOf('export async function callEdgeFunction')
@@ -78,8 +68,6 @@ assert.match(callBlock, /Authorization: `Bearer \$\{token\}`/, 'the call carries
 assert.match(callBlock, /session is invalid or expired/, 'and the retry is limited to that one error')
 assert.match(callBlock, /attempt < 2/, 'exactly one retry')
 
-const teamData = await readFile(new URL('../src/data/vacancyTeam.ts', import.meta.url), 'utf8')
-assert.match(teamData, /callEdgeFunction\('admin-manage-employees'/, 'the team console goes through it')
 assert.match(auth, /callEdgeFunction\('admin-delete-user'/, 'delete-account does too')
 
 // 7. An application carries the app link --------------------------------------
@@ -92,4 +80,4 @@ assert.match(apply, /mailto:|wa\.me/, 'and it travels on both channels')
 const story = await readFile(new URL('../ANDROID.md', import.meta.url), 'utf8')
 assert.match(story, /FCM_SERVICE_ACCOUNT/, 'the closed-app notification steps are documented')
 
-console.log('admin messaging: address visible, one-user announcements, 6-character team password, stale session recovered — passed')
+console.log('admin messaging: address visible, one-user announcements, stale session recovered — passed')

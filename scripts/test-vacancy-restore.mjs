@@ -28,15 +28,10 @@ assert.match(sql, /CREATE OR REPLACE FUNCTION public\.vacancies_keep_body\(\)/,
 assert.match(sql, /NEW\.data := OLD\.data \|\| NEW\.data/,
   'the old body is merged under the new tombstone fields')
 assert.match(sql, /BEFORE UPDATE ON public\.vacancies/, 'it runs before the row is written')
-assert.match(sql, /CREATE OR REPLACE FUNCTION public\.employee_delete_vacancy/,
-  'the team delete is updated too')
-assert.match(sql, /SET data = current_row\.data \|\| jsonb_build_object/,
-  'the team delete merges the flags instead of rebuilding the row')
-assert.doesNotMatch(sql, /SET data = jsonb_build_object\(\s*'deleted', true,/, 'the team delete no longer drops the body')
 
 // 2. Restore is a checked, audited server call -------------------------------
 assert.match(sql, /CREATE OR REPLACE FUNCTION public\.restore_vacancy\(p_id text\)/, 'there is a restore function')
-assert.match(sql, /public\.is_app_admin\(\) OR public\.is_vacancy_editor\(\)/, 'only an admin or the vacancy team may restore')
+assert.match(sql, /public\.is_app_admin\(\)/, 'only an administrator may restore')
 assert.match(sql, /- 'deleted' - 'deletedAt' - 'deleteReason' - 'deletedBy'/, 'restoring clears every tombstone flag')
 assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.restore_vacancy\(text\) TO authenticated/, 'signed-in admins may call it')
 assert.match(sql, /REVOKE ALL ON FUNCTION public\.restore_vacancy\(text\) FROM PUBLIC, anon/, 'nobody anonymous may')

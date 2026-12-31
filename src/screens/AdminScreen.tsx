@@ -5,7 +5,6 @@ import { useBackHandler } from '../components/useBackHandler'
 import { VacancyForm } from '../components/VacancyForm'
 import { BulkVacancyUpload } from '../components/BulkVacancyUpload'
 import { VacancySuggestionReview } from '../components/VacancySuggestionReview'
-import { VacancyTeamAdmin } from '../components/VacancyTeamAdmin'
 import { Wordmark } from '../components/Logo'
 import { CREATOR } from '../data/creator'
 import { APP_VERSION_LABEL } from '../data/version'
@@ -24,10 +23,9 @@ import {
   sortedJobs,
   togglePin,
   type DeletedVacancy,
-  setFillCheck,
   type Job,
 } from '../data/jobs'
-import { fillCheckState, fillCheckWaiting, FILL_CHECK_LABELS, fillCheckWhatsAppUrl } from '../data/fillCheck'
+import { managerVacancyStatusUrl } from '../data/vacancyWhatsApp'
 import {
   currentPaymentMonthKey,
   deleteReasonProblem,
@@ -74,7 +72,7 @@ import {
   type SecurityChange,
 } from '../data/mfa'
 
-type AdminTab = 'dashboard' | 'vacancies' | 'announce' | 'team' | 'plans' | 'payments' | 'applications' | 'tickets' | 'users' | 'security' | 'profile'
+type AdminTab = 'dashboard' | 'vacancies' | 'announce' | 'plans' | 'payments' | 'applications' | 'tickets' | 'users' | 'security' | 'profile'
 
 const TABS: { id: AdminTab; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -84,7 +82,6 @@ const TABS: { id: AdminTab; label: string; icon: string }[] = [
   { id: 'payments', label: 'Payments', icon: '💳' },
   { id: 'applications', label: 'Applications', icon: '✉️' },
   { id: 'tickets', label: 'Requests', icon: '🎫' },
-  { id: 'team', label: 'Vacancy team', icon: '👥' },
   { id: 'users', label: 'Users', icon: '👥' },
   { id: 'security', label: 'Security', icon: '🔐' },
   { id: 'profile', label: 'Profile', icon: '👤' },
@@ -274,7 +271,6 @@ export function AdminScreen({ onExit }: { onExit: () => void }) {
         {tab === 'dashboard' && <DashboardTab requests={requests} onNavigate={navigate} />}
         {tab === 'vacancies' && <VacanciesTab onMutate={bump} onNotice={flash} />}
         {tab === 'announce' && <AnnouncementsTab />}
-        {tab === 'team' && <VacancyTeamAdmin />}
         {tab === 'plans' && <PlansTab onMutate={bump} />}
         {tab === 'payments' && <PaymentsTab onMutate={bump} />}
         {tab === 'applications' && <ApplicationsTab />}
@@ -494,10 +490,8 @@ function VacanciesTab({ onMutate, onNotice }: {
   const [query, setQuery] = useState('')
   const [city, setCity] = useState('all')
   const [filterCategory, setFilterCategory] = useState('all')
-  const [fillFilter, setFillFilter] = useState<'all' | 'unasked' | 'asked' | 'open' | 'filled'>('all')
   const [expiryFilter, setExpiryFilter] = useState<'active' | 'expired' | 'all'>('active')
   const now = useCurrentTime()
-  const [askingId, setAskingId] = useState<string | null>(null)
   // What the table shows: the same rows the server returned, narrowed by the
   // filters above it. Nothing is hidden by default.
   const cityChoices = useMemo(
@@ -513,16 +507,10 @@ function VacanciesTab({ onMutate, onNotice }: {
       const isExpired = job.status === 'expired' || (job.expiresAt ? new Date(job.expiresAt).getTime() <= now : false)
       if (expiryFilter === 'active' && isExpired) return false
       if (expiryFilter === 'expired' && !isExpired) return false
-      if (fillFilter === 'unasked' && fillCheckState(job.fillCheck) !== 'none') return false
-      if (fillFilter === 'asked' && !fillCheckWaiting(job.fillCheck)) return false
-      if (fillFilter === 'open' && fillCheckState(job.fillCheck) !== 'open') return false
-      if (fillFilter === 'filled' && fillCheckState(job.fillCheck) !== 'filled') return false
       return true
     })
-  }, [jobs, query, city, filterCategory, fillFilter, expiryFilter, now])
-  const filtersActive = Boolean(query.trim()) || city !== 'all' || filterCategory !== 'all' || fillFilter !== 'all' || expiryFilter !== 'active'
-  const waitingCount = jobs.filter((job) => fillCheckWaiting(job.fillCheck)).length
-  const filledCount = jobs.filter((job) => fillCheckState(job.fillCheck) === 'filled').length
+  }, [jobs, query, city, filterCategory, expiryFilter, now])
+  const filtersActive = Boolean(query.trim()) || city !== 'all' || filterCategory !== 'all' || expiryFilter !== 'active'
 
   const legacyCount = getLegacyJobs().length
   const reasonProblem = deleteReason.trim() ? deleteReasonProblem(deleteReason) : null
@@ -591,42 +579,6 @@ function VacanciesTab({ onMutate, onNotice }: {
     setOpen(true)
   }
 
-  /** Records "is this still open?" on the vacancy the team will answer. */
-  async function askTeam(target: Job) {
-    setAskingId(target.id)
-    setError(null)
-    try {
-      await setFillCheck(target.id, {
-        askedAt: Date.now(),
-        askedBy: currentUser()?.email ?? '',
-        answer: undefined,
-        answeredAt: undefined,
-        answeredBy: undefined,
-      })
-      await reload()
-      onNotice(`Asked the vacancy team about “${target.title}”. The question is at the top of their portal; the answer shows here.`)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The question could not be saved.')
-    } finally {
-      setAskingId(null)
-    }
-  }
-
-  /** Clears the answer once the vacancy has been dealt with. */
-  async function clearAsk(target: Job) {
-    setAskingId(target.id)
-    setError(null)
-    try {
-      await setFillCheck(target.id, null)
-      await reload()
-      onNotice(`Cleared the “still open?” question on “${target.title}”.`)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The question could not be cleared.')
-    } finally {
-      setAskingId(null)
-    }
-  }
-
   /** Re-reads the catalogue from the database and returns what is left. */
   async function reload(): Promise<Job[]> {
     const list = sortedJobs(await loadAdminJobs())
@@ -659,7 +611,7 @@ function VacanciesTab({ onMutate, onNotice }: {
       await refreshDeleted()
       if (after !== null && after < before - 1) {
         onNotice(
-          `Deleted 1 vacancy — “${target.title}”, but the list now shows ${after} of ${before}. Open Vacancy team → Deleted to see every deletion with its time before posting again.`,
+          `Deleted 1 vacancy — “${target.title}”, but the list now shows ${after} of ${before}. the Deleted vacancies list to see every deletion with its time before posting again.`,
           'warn',
           { label: '↩ Undo', run: () => undoDelete(target) },
         )
@@ -794,23 +746,11 @@ function VacanciesTab({ onMutate, onNotice }: {
             <option value="expired">Expired vacancies</option>
             <option value="all">All vacancies</option>
           </Select>
-          <Select
-            aria-label="Filter by filled status"
-            className="w-auto text-sm"
-            value={fillFilter}
-            onChange={(event) => setFillFilter(event.target.value as typeof fillFilter)}
-          >
-            <option value="all">Any status</option>
-            <option value="unasked">Not asked</option>
-            <option value="asked">Waiting for reply</option>
-            <option value="open">Team says open</option>
-            <option value="filled">Team says filled</option>
-          </Select>
           {filtersActive && (
             <Button
               variant="ghost"
               className="px-3 py-1.5 text-xs"
-              onClick={() => { setQuery(''); setCity('all'); setFilterCategory('all'); setFillFilter('all'); setExpiryFilter('active') }}
+              onClick={() => { setQuery(''); setCity('all'); setFilterCategory('all'); setExpiryFilter('active') }}
             >
               Clear filters
             </Button>
@@ -818,9 +758,7 @@ function VacanciesTab({ onMutate, onNotice }: {
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
           <span>Showing {visibleJobs.length} of {jobs.length}</span>
-          {waitingCount > 0 && <Badge color="amber">{waitingCount} waiting for the team</Badge>}
-          {filledCount > 0 && <Badge color="green">{filledCount} reported filled</Badge>}
-          <span className="font-medium text-slate-500">Ask the manager on WhatsApp, or ask the vacancy team and read their answer here.</span>
+          <span className="font-medium text-slate-500">Contact the hiring manager on WhatsApp to confirm the vacancy is still open.</span>
         </div>
       </Card>
       {loading && <p role="status" className="text-xs font-semibold text-slate-500">Refreshing vacancies from the server…</p>}
@@ -864,18 +802,6 @@ function VacanciesTab({ onMutate, onNotice }: {
                   {j.salary ? ` · ${j.salary}` : ''}
                   {j.postedBy ? ` · by ${j.postedBy}` : ''}
                 </div>
-                {fillCheckState(j.fillCheck) !== 'none' && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge color={fillCheckState(j.fillCheck) === 'filled' ? 'green' : fillCheckState(j.fillCheck) === 'open' ? 'brand' : 'amber'}>
-                      {FILL_CHECK_LABELS[fillCheckState(j.fillCheck)]}
-                    </Badge>
-                    {j.fillCheck?.answeredAt && (
-                      <span className="text-[11px] text-slate-500">
-                        {j.fillCheck.answeredBy || 'team'} · {new Date(j.fillCheck.answeredAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
-                      </span>
-                    )}
-                  </div>
-                )}
                 {/* Phone-only meta, so no column is lost on a small screen. */}
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
                   <Badge color="brand">{rolePositionLabel(j)}</Badge>
@@ -904,7 +830,7 @@ function VacanciesTab({ onMutate, onNotice }: {
                   {j.pinned ? '★ Unpin' : '☆ Pin'}
                 </Button>
                 <a
-                  href={fillCheckWhatsAppUrl(j)}
+                  href={managerVacancyStatusUrl(j)}
                   target="_blank"
                   rel="noopener noreferrer"
                   title={j.contact ? 'Ask the hiring manager on WhatsApp whether this is still open' : 'Open WhatsApp and choose who to ask'}
@@ -912,25 +838,6 @@ function VacanciesTab({ onMutate, onNotice }: {
                 >
                   💬 Ask
                 </a>
-                <Button
-                  variant="secondary"
-                  className="px-2.5 py-1.5 text-xs"
-                  disabled={askingId === j.id}
-                  title={fillCheckWaiting(j.fillCheck)
-                    ? 'Waiting for the vacancy team — press to ask again'
-                    : fillCheckState(j.fillCheck) === 'none'
-                      ? 'Ask the vacancy team whether this job is filled'
-                      : 'Clear this question and its answer'}
-                  onClick={() => { void (fillCheckWaiting(j.fillCheck) || fillCheckState(j.fillCheck) === 'none' ? askTeam(j) : clearAsk(j)) }}
-                >
-                  {askingId === j.id
-                    ? 'Saving…'
-                    : fillCheckWaiting(j.fillCheck)
-                      ? '📩 Ask again'
-                      : fillCheckState(j.fillCheck) === 'none'
-                        ? '📩 Ask team'
-                        : '✕ Clear answer'}
-                </Button>
                 <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={() => openEdit(j)}>
                   ✏️ Edit
                 </Button>
@@ -1094,7 +1001,7 @@ function VacanciesTab({ onMutate, onNotice }: {
                 onChange={(e) => setDeleteReason(e.target.value)}
                 placeholder="e.g. Position filled, duplicate entry, closed by employer"
               />
-              <div className="mt-1 text-xs text-slate-600">Required · 5 to 300 characters · kept in Vacancy team → Deleted</div>
+              <div className="mt-1 text-xs text-slate-600">Required · 5 to 300 characters · kept in the Deleted vacancies list</div>
             </div>
             {reasonProblem && <p role="alert" className="text-sm font-semibold text-red-800">{reasonProblem}</p>}
             <div className="flex gap-2">
@@ -1134,7 +1041,7 @@ function VacanciesTab({ onMutate, onNotice }: {
               maxLength={300}
               onChange={(e) => setDuplicateReason(e.target.value)}
             />
-            <div className="mt-1 text-xs text-slate-600">Required · 5 to 300 characters · kept in Vacancy team → Deleted</div>
+            <div className="mt-1 text-xs text-slate-600">Required · 5 to 300 characters · kept in the Deleted vacancies list</div>
             {duplicateReasonProblem && <p role="alert" className="mt-1 text-sm font-semibold text-red-800">{duplicateReasonProblem}</p>}
           </div>
           <div className="flex gap-2">

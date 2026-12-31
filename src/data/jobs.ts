@@ -2,9 +2,8 @@ import { read, remove } from './storage'
 import { supabase } from './supabase'
 import { broadcast, publish } from './notifications'
 import { deleteReasonProblem, isWithinVacancyRestoreWindow, VACANCY_RESTORE_WINDOW_MS } from './vacancyRules'
-import { matchesCity, matchesHq } from './jobFilters'
+import { matchesAnyHq, matchesCity, matchesHq } from './jobFilters'
 import { cleanExtraFields, type ExtraField } from './extraFields'
-import { parseFillCheck, type FillCheck } from './fillCheck'
 
 export { EXTRA_FIELD_LIMIT, EXTRA_LABEL_MAX, EXTRA_VALUE_MAX, cleanExtraFields, extraFieldProblem } from './extraFields'
 export type { ExtraField } from './extraFields'
@@ -13,17 +12,27 @@ export { cityOptions, hqOptions } from './jobFilters'
 
 export type JobCategory =
   | 'MR' | 'ABM' | 'Part-time' | 'E-commerce' | 'Finance' | 'Banking'
-  | 'IT' | 'Healthcare' | 'Insurance' | 'FMCG' | 'Field' | 'All'
+  | 'IT' | 'Healthcare' | 'Insurance' | 'FMCG' | 'Field'
+  | 'MR / Business Executive' | 'ASM / ABM' | 'RSM / RM' | 'ZSM / NSM'
+  | 'E-Commerce / Quick Commerce' | 'FMCG Sales (SO / TSI / DSR)' | 'Part-Time / Freelance'
+  | 'Work From Home (WFH)' | 'Hospital / Institutional (KAM)' | 'Delivery / Logistics' | 'Others / General' | 'All'
 
 export const CATEGORIES: JobCategory[] = [
   'All', 'MR', 'ABM', 'Part-time', 'E-commerce', 'Finance', 'Banking',
   'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field',
+  'MR / Business Executive', 'ASM / ABM', 'RSM / RM', 'ZSM / NSM',
+  'E-Commerce / Quick Commerce', 'FMCG Sales (SO / TSI / DSR)', 'Part-Time / Freelance',
+  'Work From Home (WFH)', 'Hospital / Institutional (KAM)', 'Delivery / Logistics', 'Others / General',
 ]
 
 export const CATEGORY_PRIORITY: Record<JobCategory, number> = {
   MR: 0, ABM: 1, Healthcare: 2, Field: 3, FMCG: 4,
   'Part-time': 5, 'E-commerce': 6, Finance: 7, Banking: 8,
-  IT: 9, Insurance: 10, All: 99,
+  IT: 9, Insurance: 10,
+  'MR / Business Executive': 0, 'ASM / ABM': 1, 'RSM / RM': 2, 'ZSM / NSM': 3,
+  'E-Commerce / Quick Commerce': 6, 'FMCG Sales (SO / TSI / DSR)': 4, 'Part-Time / Freelance': 5,
+  'Work From Home (WFH)': 8, 'Hospital / Institutional (KAM)': 2, 'Delivery / Logistics': 7, 'Others / General': 9,
+  All: 99,
 }
 
 export type HiringContact = { name: string; designation?: string; phone: string; email?: string }
@@ -56,6 +65,8 @@ export type Job = {
   manager?: string
   managerDesignation?: string
   contact?: string
+  /** Canonical digits-only number from vacancies.cleaned_phone. */
+  cleanedPhone?: string
   managerAltPhone?: string // optional local 10-digit Indian mobile, shown with a +91 prefix
   managerEmail?: string
   /** Additional named hiring contacts; legacy manager/contact fields remain the first contact. */
@@ -83,8 +94,8 @@ export type Job = {
   postedBy?: string
   /** Details beyond the fixed form, shown publicly on the vacancy. */
   extraFields?: ExtraField[]
-  /** "Is this still open?" — the ask to the team and their answer. */
-  fillCheck?: FillCheck
+  /** Typed category-specific fields projected from public.vacancies.meta. */
+  meta?: Record<string, unknown>
 }
 
 export function rolePositionLabel(job: Pick<Job, 'category' | 'rolePosition'>): string {
@@ -136,6 +147,7 @@ function parseJob(value: unknown): Job | null {
     sourceType: ['manual', 'whatsapp_text', 'flyer_image', 'csv_bulk', 'document_upload'].includes(String(row.sourceType))
       ? row.sourceType as Job['sourceType'] : 'manual',
     contact: typeof row.contact === 'string' ? row.contact : undefined,
+    cleanedPhone: typeof row.cleanedPhone === 'string' ? row.cleanedPhone : undefined,
     managerAltPhone: typeof row.managerAltPhone === 'string' ? row.managerAltPhone : undefined,
     managerEmail: typeof row.managerEmail === 'string' ? row.managerEmail : undefined,
     hiringContacts: parseHiringContacts(row.hiringContacts),
@@ -154,7 +166,7 @@ function parseJob(value: unknown): Job | null {
     pinned: row.pinned === true,
     postedAt: typeof row.postedAt === 'number' ? row.postedAt : 0,
     extraFields: parseExtraFields(row.extraFields),
-    fillCheck: parseFillCheck(row.fillCheck),
+    meta: row.meta && typeof row.meta === 'object' && !Array.isArray(row.meta) ? row.meta as Record<string, unknown> : undefined,
   }
 }
 
@@ -261,7 +273,7 @@ export async function addJob(input: Omit<Job, 'id' | 'postedAt'>): Promise<Job> 
 const CONTENT_FIELDS: (keyof Job)[] = [
   'title', 'company', 'manager', 'managerDesignation', 'contact', 'managerAltPhone', 'managerEmail', 'hiringContacts',
   'location', 'hq', 'division', 'category', 'rolePosition', 'salary', 'experience', 'qualification', 'ageLimit', 'vacancyCount', 'description',
-  'extraFields',
+  'extraFields', 'meta',
 ]
 
 export async function updateJob(id: string, patch: Partial<Job>, options?: { silent?: boolean }): Promise<Job> {
@@ -458,41 +470,6 @@ export async function restoreJob(id: string): Promise<string> {
   return typeof payload.title === 'string' ? payload.title : ''
 }
 
-/**
- * Writes the "is it still open?" state onto one vacancy.
- *
- * Not a content change, so no notification goes out and the public job
- * projection does not carry it: only the administrator's list and the vacancy
- * team's portal read `fillCheck`.
- */
-export async function setFillCheck(id: string, patch: Partial<FillCheck> | null): Promise<void> {
-  if (!id) throw new Error('Choose the vacancy and try again.')
-  const { data: row, error: readError } = await supabase
-    .from('vacancies')
-    .select('id,data')
-    .eq('id', id)
-    .maybeSingle()
-  if (readError) throw new Error('That vacancy could not be read. Reload and try again.')
-  if (!row) throw new Error('That vacancy no longer exists.')
-  const current = (row.data ?? {}) as Record<string, unknown>
-  const merged: Record<string, unknown> = { ...current }
-  if (patch === null) {
-    delete merged.fillCheck
-  } else {
-    merged.fillCheck = { ...(parseFillCheck(current.fillCheck) ?? {}), ...patch }
-  }
-  const { data, error } = await supabase.from('vacancies').update({
-    data: merged,
-    synced_at: new Date().toISOString(),
-  }).eq('id', id).select('id')
-  if (error) throw new Error('That vacancy could not be updated. Check permissions and try again.')
-  if (!Array.isArray(data) || data.length !== 1) {
-    throw new Error('The database did not update that vacancy. Reload the list and try again.')
-  }
-  const updated = parseJob({ ...merged, id })
-  if (updated) jobs = jobs.map((job) => job.id === id ? updated : job)
-}
-
 export async function togglePin(id: string, pinned: boolean): Promise<Job> {
   // Pinning is housekeeping, not a content update — do not spam notifications.
   return updateJob(id, { pinned }, { silent: true })
@@ -510,7 +487,7 @@ export function sortedJobs(jobs: Job[]): Job[] {
 
 export function filterJobs(
   jobs: Job[],
-  opts: { query?: string; category?: JobCategory; location?: string; city?: string; hq?: string },
+  opts: { query?: string; category?: JobCategory; categories?: readonly Exclude<JobCategory, 'All'>[]; location?: string; city?: string; hq?: string; hqs?: readonly string[] },
 ): Job[] {
   const q = opts.query?.trim().toLowerCase()
   const loc = opts.location?.trim().toLowerCase()
@@ -518,6 +495,7 @@ export function filterJobs(
   const hq = opts.hq?.trim().toLowerCase()
   return jobs.filter((j) => {
     if (opts.category && opts.category !== 'All' && j.category !== opts.category) return false
+    if (opts.categories?.length && !opts.categories.includes(j.category)) return false
     if (q) {
       const hay = `${j.title} ${j.company ?? ''} ${rolePositionLabel(j)} ${j.description ?? ''}`.toLowerCase()
       if (!hay.includes(q)) return false
@@ -526,6 +504,7 @@ export function filterJobs(
     // A vacancy may name more than one working city or HQ, so match any entry.
     if (!matchesCity(j, city ?? '')) return false
     if (!matchesHq(j, hq ?? '')) return false
+    if (!matchesAnyHq(j, opts.hqs ?? [])) return false
     return true
   })
 }

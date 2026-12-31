@@ -12,7 +12,7 @@ import { getCachedMyApplications, listMyApplications, type ApplicationRecord } f
  * The page owns the phone's back button while it is open, so the back gesture
  * returns to the Account page.
  */
-export function ApplicationsScreen({ onClose, onBrowseJobs }: { onClose: () => void; onBrowseJobs: () => void }) {
+export function ApplicationsScreen({ onClose, onBrowseJobs, onOpenJob }: { onClose: () => void; onBrowseJobs: () => void; onOpenJob: (application: ApplicationRecord) => void }) {
   const [applications, setApplications] = useState<ApplicationRecord[]>(() => getCachedMyApplications() ?? [])
   const [loaded, setLoaded] = useState(() => getCachedMyApplications() !== null)
   const [error, setError] = useState<string | null>(null)
@@ -67,24 +67,25 @@ export function ApplicationsScreen({ onClose, onBrowseJobs }: { onClose: () => v
           </Card>
         ) : (
           applications.map((application) => (
-            <Card key={application.id} className="p-3">
-              <div className="flex items-start gap-3">
-                <span aria-hidden className="text-xl">{application.channel === 'email' ? '✉️' : '💬'}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-900 truncate">{application.jobTitle}</div>
-                  <div className="text-sm text-slate-700 break-words">
-                    {application.company || 'Company confidential'} · {application.channel === 'email' ? 'Email' : 'WhatsApp'} to{' '}
-                    {application.manager || 'manager'}
-                  </div>
-                  {application.to && (
-                    <div className="text-xs text-slate-600 break-all">Sent to {application.to}</div>
-                  )}
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {application.sentAt ? new Date(application.sentAt).toLocaleString('en-IN') : '—'}
-                    {application.resumeFileName ? ` · resume: ${application.resumeFileName}` : ''}
+            <Card key={application.id} className="p-0">
+              <button type="button" onClick={() => onOpenJob(application)} aria-label={`View job details for ${application.jobTitle}`} className="w-full rounded-2xl p-3 text-left transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600">
+                <div className="flex items-start gap-3">
+                  <span aria-hidden className="text-xl">{application.channel === 'email' ? '✉️' : '💬'}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-slate-900 truncate">{application.jobTitle}</div>
+                    <div className="text-sm text-slate-700 break-words">
+                      {application.company || 'Company confidential'} · {application.channel === 'email' ? 'Email' : 'WhatsApp'} to{' '}
+                      {application.manager || 'manager'}
+                    </div>
+                    {application.to && <div className="text-xs text-slate-600 break-all">Sent to {application.to}</div>}
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {application.sentAt ? new Date(application.sentAt).toLocaleString('en-IN') : '—'}
+                      {application.resumeFileName ? ` · resume: ${application.resumeFileName}` : ''}
+                    </div>
+                    <div className="mt-2 text-xs font-bold text-brand-800">View job details →</div>
                   </div>
                 </div>
-              </div>
+              </button>
             </Card>
           ))
         )}

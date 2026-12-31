@@ -1,6 +1,6 @@
 export const VACANCY_CSV_HEADERS = [
-  'job_title', 'company_name', 'role', 'contact_name', 'Contact number', 'Alternate contact',
-  'Manager email', 'additional_contacts', 'city', 'headquarters', 'division', 'salary_package', 'experience',
+  'job_title', 'company_name', 'role', 'contact_name', 'Contact number', 'Manager email',
+  'Alternate contact', 'additional_contacts', 'city', 'headquarters', 'division', 'salary_package', 'experience',
   'qualification', 'age_limit', 'vacancies_count', 'description', 'contact_designation',
 ] as const
 

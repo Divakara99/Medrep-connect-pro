@@ -73,7 +73,7 @@ assert.doesNotMatch(card, /job\.manager|job\.contact|Manager:|Contact:/, 'manage
 assert.match(card, /<LockIcon/, 'locked company details are identified without a large tile')
 assert.match(card, /<MoneyIcon/, 'the salary row has its own icon')
 assert.match(card, /<PinIcon/, 'and so does the city')
-assert.match(card, /<ChevronIcon/, 'the card offers a clear way in')
+assert.match(card, /<button type="button" onClick=\{onClick\}/, 'the card body is a clear tappable way in')
 assert.doesNotMatch(card, /descriptionPoints/, 'the description preview does not come back to the card')
 assert.doesNotMatch(card, /just now|JsxElement/, 'nothing stray')
 assert.match(card, /'Contact locked'/, 'the lock is still stated plainly')

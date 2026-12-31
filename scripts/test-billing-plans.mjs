@@ -75,10 +75,16 @@ try {
     'every existing plan must stay in the server catalog',
   )
 
+  // The release migration retires the long-duration offers while keeping their
+  // rows available to administrators and payment-history lookups.
+  await db.exec(await readFile(new URL('../supabase/retire_long_subscription_plans.sql', import.meta.url), 'utf8'))
+  const { rows: [retired] } = await db.query("SELECT count(*)::int AS count FROM public.billing_plans WHERE NOT active AND days IN (90,180,365)")
+  assert.equal(retired.count, 3, 'the 3-, 6-, and 12-month plans are retired without deleting records')
+
   // A signed-in job seeker can read prices but cannot write them.
   await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub = '${freeId}'`)
   const { rows: [visible] } = await db.query('SELECT count(*)::int AS count FROM public.billing_plans')
-  assert.equal(visible.count, 7, 'all plans must stay selectable for users')
+  assert.equal(visible.count, 4, 'only the retained plans are visible for new purchases')
   await assert.rejects(
     db.query('UPDATE public.billing_plans SET amount_paise = 100 WHERE id = $1', ['p365']),
     /permission denied/,
@@ -168,17 +174,14 @@ try {
     const rows = [...source.matchAll(
       /id: '([^']+)', title: '([^']+)', days: (\d+), price: (\d+), tagline: '[^']*'[^}]*?playProductId: '([^']+)'/g,
     )].map(([, id, title, days, price, playProductId]) => ({ id, title, days: Number(days), price: Number(price), playProductId }))
-    assert.equal(rows.length, 7, 'all seven passes are represented in the fallback catalog')
+    assert.equal(rows.length, 4, 'only the 1-day, 10-day, 15-day, and 30-day passes remain purchasable')
     const live = [
       ['p5', '1 Day Trial', 1, 19, 'medrep_pass_5d'],
       ['p10', '10 Days Basic', 10, 99, 'medrep_pass_10d'],
       ['p15', '15 Days Pro', 15, 149, 'medrep_pass_15d'],
       ['p30', '30 Days Standard', 30, 249, 'medrep_pass_30d'],
-      ['p90', '3 Months Premium', 90, 599, 'medrep_pass_90d'],
-      ['p180', '6 Months Elite', 180, 999, 'medrep_pass_180d'],
-      ['p365', '1 Year Ultimate', 365, 1799, 'medrep_pass_365d'],
     ].map(([id, title, days, price, playProductId]) => ({ id, title, days, price, playProductId }))
-    assert.deepEqual(rows, live, 'FALLBACK_PLANS must match the live billing_plans catalog')
+    assert.deepEqual(rows, live, 'FALLBACK_PLANS must include only the retained passes')
   }
 
   console.log('billing plans SQL: catalog, admin-only pricing, checkout floor, order snapshots and fallback prices passed')

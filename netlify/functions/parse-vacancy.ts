@@ -175,10 +175,8 @@ async function authorize(request: Request): Promise<boolean> {
   const client = createClient(url, key, { auth: { persistSession: false }, global: { headers: { Authorization: `Bearer ${token}` } } })
   const { data: { user }, error } = await client.auth.getUser(token)
   if (error || !user) return false
-  const [{ data: admin }, { data: employee }] = await Promise.all([
-    client.rpc('is_app_admin'), client.rpc('is_vacancy_editor'),
-  ])
-  return admin === true || employee === true
+  const { data: admin } = await client.rpc('is_app_admin')
+  return admin === true
 }
 
 export default async function handler(request: Request): Promise<Response> {
@@ -187,7 +185,7 @@ export default async function handler(request: Request): Promise<Response> {
   try {
     const raw = await request.text()
     if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) return json({ error: 'Request is too large. Keep each file under 8 MB.' }, 413)
-    if (!await authorize(request)) return json({ error: 'Sign in with an administrator or vacancy-team account to extract vacancies.' }, 401)
+    if (!await authorize(request)) return json({ error: 'Sign in with an administrator account to extract vacancies.' }, 401)
     const input = JSON.parse(raw) as ParseRequest
     let text = ''
     let image: { mimeType: string; data: string } | undefined

@@ -21,8 +21,7 @@ import ts from 'typescript'
  *     correctly on the phone side, prunes dead endpoints and logs the batch
  *   - the notification text always comes from the server row, never from the
  *     request body — a signed-in account cannot push arbitrary words
- *   - the administrator gate follows the sign-in-code switch, and a vacancy team
- *     member may push a vacancy but not an announcement
+ *   - the administrator gate follows the sign-in-code switch, and non-admins are denied delivery
  *
  * Nothing here touches the network: the "push service" is local.
  */
@@ -231,7 +230,6 @@ const admin = (aal2 = true) => ({
   aal2,
 })
 const user = () => ({ user: { id: 'user-1', app_metadata: {} }, adminClient: makeClient(), aal2: false })
-const teamMember = () => ({ user: { id: 'team-1', app_metadata: { role: 'vacancy_editor' } }, adminClient: makeClient(), aal2: false })
 
 // ===========================================================================
 // 1. config — never leaks the private key
@@ -386,23 +384,12 @@ result = await call({ action: 'notify', notificationId: 'n_missing' }, admin())
 assert.equal(result.status, 404, 'an unknown notice is refused')
 
 // ===========================================================================
-// 6. The vacancy team may push a vacancy, but not an announcement
+// 6. Non-administrator accounts cannot send notifications
 // ===========================================================================
-result = await call({ action: 'notify', notificationId: 'n_announce_1' }, teamMember())
-assert.equal(result.status, 403, 'the team cannot send announcements')
-
-database.vacancies.push({
-  id: 'job-1',
-  data: { title: 'Field Officer', category: 'MR', location: 'Bengaluru' },
-})
-
 calls.length = 0
-result = await call({ action: 'job', jobId: 'job-1' }, teamMember())
-assert.equal(result.status, 200, 'the team can push a vacancy it just posted')
-assert.equal(result.json.ok, true)
-assert.ok(calls.length > 0, 'the vacancy notice really went out')
-assert.match(calls[0].payload.title, /MR opening/)
-assert.match(calls[0].payload.body, /Field Officer/)
+result = await call({ action: 'job', jobId: 'job-1' }, user())
+assert.equal(result.status, 403, 'a normal account cannot push a vacancy notice')
+assert.equal(calls.length, 0, 'no devices are contacted by the denied request')
 
 // ===========================================================================
 // 7. Malformed and unsupported requests
@@ -416,4 +403,4 @@ const noAuth = await handler(new Request('https://example.supabase.co/functions/
 }))
 assert.equal(noAuth.status, 401, 'a signed-in account is required')
 
-console.log('send-push function: config, own-device test, announcement fan-out, recipient-only refund push, dead-endpoint pruning, delivery log, switch-aware admin gate and vacancy-team push passed')
+console.log('send-push function: config, own-device test, announcement fan-out, recipient-only refund push, dead-endpoint pruning, delivery log, switch-aware admin gate passed')

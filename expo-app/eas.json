@@ -1,0 +1,25 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_ANDROID_BILLING_CHANNEL": "razorpay"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_ANDROID_BILLING_CHANNEL": "google_play"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    }
+  }
+}

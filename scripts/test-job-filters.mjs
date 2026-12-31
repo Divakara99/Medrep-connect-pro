@@ -18,7 +18,7 @@ const javascript = ts.transpileModule(source, {
 }).outputText
 const file = join(process.env.TMPDIR || '/tmp', `mrc-jobfilters-${process.pid}.mjs`)
 await writeFile(file, javascript)
-const { cityEntries, hqEntries, cityOptions, hqOptions, matchesCity, matchesHq } =
+const { cityEntries, hqEntries, cityOptions, hqOptions, matchesCity, matchesHq, matchesAnyHq } =
   await import(pathToFileURL(file).href)
 
 const jobs = [
@@ -60,11 +60,16 @@ assert.equal(matchesHq(jobs[1], 'Bengaluru'), true)
 assert.equal(matchesHq(jobs[2], 'Pune'), true, 'HQ entries are trimmed')
 assert.equal(matchesHq(jobs[0], 'Hyderabad HO'), false)
 assert.equal(matchesHq(jobs[0], ''), true)
+assert.equal(matchesAnyHq(jobs[0], ['Bengaluru', 'Mumbai HO']), true, 'any selected HQ matches')
+assert.equal(matchesAnyHq(jobs[0], ['Bengaluru', 'Hyderabad HO']), false, 'none of the selected HQs yields no match')
+assert.equal(matchesAnyHq(jobs[0], []), true, 'an empty HQ selection is unrestricted')
 
 // ---------- the screen offers City and HQ, and no salary filter ----------
 const home = await readFile(new URL('../src/screens/HomeScreen.tsx', import.meta.url), 'utf8')
 assert.ok(/Filter by city/.test(home), 'the sheet has a City filter')
-assert.ok(/Filter by HQ/.test(home), 'the sheet has an HQ filter')
+assert.ok(/HQ \/ Headquarter/.test(home), 'the sheet has an HQ filter')
+assert.ok(/aria-label=\{`Filter HQ \$\{item\}`\}/.test(home), 'HQ options are independently selectable checkboxes')
+assert.ok(/aria-label=\{`Filter category \$\{item\}`\}/.test(home), 'category options are independently selectable checkboxes')
 assert.ok(!/Filter by salary/.test(home), 'the salary filter is gone')
 assert.ok(!/SALARY_OPTIONS/.test(home), 'no salary option list is left behind')
 assert.ok(!/salary/i.test(home), 'nothing on the feed screen refers to salary filtering')
@@ -77,7 +82,7 @@ const sourceJobs = await readFile(new URL('../src/data/jobs.ts', import.meta.url
 const filterStart = sourceJobs.indexOf('export function filterJobs(')
 assert.ok(filterStart > 0, 'filterJobs is present')
 const filterBody = sourceJobs.slice(filterStart, sourceJobs.indexOf('export function descriptionPoints'))
-assert.ok(/matchesCity\(/.test(filterBody) && /matchesHq\(/.test(filterBody), 'filterJobs applies City and HQ')
+assert.ok(/matchesCity\(/.test(filterBody) && /matchesAnyHq\(/.test(filterBody), 'filterJobs applies City and multi-select HQ')
 assert.ok(!/salary/i.test(filterBody), 'filterJobs does not filter by salary')
 
 console.log('job filters: City and HQ options from the live feed, multi-entry matching, no salary filter passed')

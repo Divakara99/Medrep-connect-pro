@@ -62,16 +62,16 @@ assert.deepEqual(groupDuplicateVacancies([{ ...base, id: 'a' }]), [])
 assert.deepEqual(groupDuplicateVacancies([]), [])
 
 // ------------------------------------------------------------- CSV batches
-assert.deepEqual(VACANCY_CSV_HEADERS.slice(4, 7), ['Contact number', 'Alternate contact', 'Manager email'], 'phone and email fields have separate template columns')
-const csvRows = parseCsv('Title,Company,Category,Contact number,Alternate contact,Manager email,City,HQ / Area,Job description\r\nMR,Acme,MR,9876543210,9123456780,hr@acme.com,Hyderabad,Hyderabad HO,"Doctors, clinics and stockists"\r\n')
+assert.deepEqual(VACANCY_CSV_HEADERS.slice(4, 7), ['Contact number', 'Manager email', 'Alternate contact'], 'email follows the contact number in template columns')
+const csvRows = parseCsv('Title,Company,Category,Contact number,Manager email,Alternate contact,City,HQ / Area,Job description\r\nMR,Acme,MR,9876543210,hr@acme.com,9123456780,Hyderabad,Hyderabad HO,"Doctors, clinics and stockists"\r\n')
 const rolePositionRows = parseCsv('Title,Company,Role/Position,Contact number,City\nMR,Acme,MR,9876543210,Hyderabad\n')
 assert.equal(rolePositionRows[0].rolePosition, 'MR', 'Role/Position is the visible CSV label')
 const customPositionRows = parseCsv('Title,Company,Role/Position,Contact number,City\nArea Sales Lead,Acme,Key Account Manager,9876543210,Hyderabad\n')
 assert.equal(customPositionRows[0].rolePosition, 'Key Account Manager', 'CSV Role/Position preserves a manually entered value')
-const completeCsvValues = ['Territory Sales Executive', 'Acme Pharma', 'Key Account Manager', 'Asha Nair', '9876543210', '9123456780', 'asha@example.com', '', 'Bengaluru', 'Bengaluru HQ', 'Pharma', '₹4 LPA', '1-3 years', 'B.Pharm', 'Below 30 years', '2', 'Promote products']
+const completeCsvValues = ['Territory Sales Executive', 'Acme Pharma', 'Key Account Manager', 'Asha Nair', '9876543210', 'asha@example.com', '9123456780', '', 'Bengaluru', 'Bengaluru HQ', 'Pharma', '₹4 LPA', '1-3 years', 'B.Pharm', 'Below 30 years', '2', 'Promote products']
 const completeCsv = parseCsv(`${VACANCY_CSV_HEADERS.join(',')}\n${completeCsvValues.map((value) => `"${value.replaceAll('"', '""')}"`).join(',')}\n`)[0]
 assert.deepEqual(
-  [completeCsv.title, completeCsv.company, completeCsv.rolePosition, completeCsv.manager, completeCsv.contact, completeCsv.alternateContact, completeCsv.managerEmail, completeCsv.additionalContacts, completeCsv.city, completeCsv.hq, completeCsv.division, completeCsv.salary, completeCsv.experience, completeCsv.qualification, completeCsv.ageLimit, completeCsv.vacancyCount, completeCsv.description],
+  [completeCsv.title, completeCsv.company, completeCsv.rolePosition, completeCsv.manager, completeCsv.contact, completeCsv.managerEmail, completeCsv.alternateContact, completeCsv.additionalContacts, completeCsv.city, completeCsv.hq, completeCsv.division, completeCsv.salary, completeCsv.experience, completeCsv.qualification, completeCsv.ageLimit, completeCsv.vacancyCount, completeCsv.description],
   completeCsvValues,
   'every CSV template column is mapped to the intended field in header order',
 )
@@ -140,12 +140,12 @@ const bulkTemplate = await read('public/templates/vacancy-bulk-template.csv')
 assert.match(bulkUpload, /await addJob\(draft\)/, 'one batch submission posts each validated vacancy')
 assert.match(bulkUpload, /await checkVacancyDuplicates\(duplicateFields\(row\.draft\)\)/, 'batch posts pass the existing duplicate review first')
 assert.match(bulkUpload, /one number per phone column/, 'phone columns accept one number each')
-assert.match(bulkUpload, /HQ is required for MR\/ABM under the current posting rules/, 'batch upload preserves the MR/ABM HQ rule')
+assert.match(bulkUpload, /at least one HQ is required for every category/, 'batch upload requires HQ values for all categories')
 assert.match(bulkUpload, /const rolePosition = row\.rolePosition\.trim\(\) \|\| category/, 'batch import supports current and legacy Role/Position columns')
 assert.match(bulkUpload, /findConfidentialContact\(rolePosition\)/, 'custom CSV Role/Position rejects contact details')
 assert.match(bulkUpload, /rolePosition: validCategory \? undefined : rolePosition/, 'custom CSV roles persist apart from the internal filter group')
 const vacancyForm = await read('src/components/VacancyForm.tsx')
-assert.match(vacancyForm, /Other — enter manually/, 'the form offers the requested manual Role/Position option')
+assert.match(vacancyForm, /<option value="__manual_role_position__">Other<\/option>/, 'the form offers the Other category and manual Role/Position option')
 assert.match(vacancyForm, /rolePosition: manualRolePosition \? customRolePosition\.trim\(\) : undefined/, 'the form saves the manually entered Role/Position')
 assert.match(vacancyForm, /✨ Generate draft/, 'the form can draft a description from its vacancy details')
 assert.match(vacancyForm, /no external AI service is called/, 'description drafting does not leak data to an unconfigured AI service')
@@ -179,7 +179,7 @@ assert.match(admin, /await deleteJob\(target\.id, reason\)/, 'the single delete 
 assert.match(admin, /This deletes this one vacancy only\. The other \{Math\.max\(jobs\.length - 1, 0\)\} vacancies stay published\./)
 assert.match(admin, /Deleted 1 vacancy — “\$\{target\.title\}”\. \$\{after \?\? Math\.max\(before - 1, 0\)\} vacancies remain\./, 'the banner reports exactly how many vacancies remain')
 assert.match(admin, /after < before - 1/, 'a drop of more than one row is called out instead of hidden')
-assert.match(admin, /Vacancy team → Deleted/, 'the warning points at the deletion log')
+assert.match(admin, /Deleted vacancies/, 'the warning points at the deletion log')
 
 // Duplicates: preview + confirmation, one row at a time.
 assert.match(admin, /Remove duplicates \(\{duplicateIds\.length\}\)/, 'the list offers a duplicate clean-up')

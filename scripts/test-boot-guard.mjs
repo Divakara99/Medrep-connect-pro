@@ -13,6 +13,7 @@ const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 const main = await read('../src/main.tsx')
 const guard = await read('../src/bootGuard.ts')
 const html = await read('../index.html')
+const app = await read('../src/App.tsx')
 
 // ---------- installed before the app renders ----------
 const guardCall = main.indexOf('installBootGuard()')
@@ -48,4 +49,13 @@ assert.ok(/if \(done\) return/.test(guard), 'later errors cannot replace a worki
 assert.ok(/id="root"/.test(html), 'the mount point exists')
 assert.ok(/Loading your account/.test(html), 'the first paint is a message, not emptiness')
 
-console.log('boot guard: blank screen replaced by a reason and a Reload button — passed')
+// ---------- an auth event cannot cancel the account-restore timeout ----------
+const initialSessionStart = app.indexOf("if (event === 'INITIAL_SESSION')")
+const initialSessionEnd = app.indexOf('newerAuthEvent = true', initialSessionStart)
+assert.ok(initialSessionStart >= 0 && initialSessionEnd > initialSessionStart, 'the initial auth event is handled')
+const initialSessionHandler = app.slice(initialSessionStart, initialSessionEnd)
+assert.match(initialSessionHandler, /if \(!newerAuthEvent\) restore\(\)/, 'initial auth starts full account restoration')
+assert.doesNotMatch(initialSessionHandler, /clearTimeout/, 'initial auth does not cancel the restore timeout')
+assert.match(app, /if \(mounted && request === generation\) setAuthTimedOut\(true\)/, 'a hung account restore eventually shows retry/logout')
+
+console.log('boot guard: startup failures and hung account restores show a reason and recovery action — passed')

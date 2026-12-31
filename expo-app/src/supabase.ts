@@ -37,6 +37,7 @@ export type Vacancy = {
   manager?: string
   managerDesignation?: string
   contact?: string
+  cleanedPhone?: string
   managerAltPhone?: string
   managerEmail?: string
   hiringContacts?: HiringContact[]
@@ -46,6 +47,7 @@ export type Vacancy = {
   unlockExpiresAt?: string | null
   jobUnlocked?: boolean
   jobUnlockExpiresAt?: string | null
+  meta?: Record<string, unknown>
 }
 
 export async function loadVacancies(): Promise<Vacancy[]> {

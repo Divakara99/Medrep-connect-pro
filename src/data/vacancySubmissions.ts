@@ -1,12 +1,8 @@
 import { supabase } from './supabase'
-import type { HiringContact, Job } from './jobs'
+import type { VacancyCategory } from './vacancyCategories'
+import type { Job } from './jobs'
 
-export type VacancySuggestionFields = Pick<Job, 'title' | 'company' | 'category' | 'location' | 'contact'> & {
-  rolePosition?: string
-  manager: string
-  managerEmail?: string
-  hiringContacts?: HiringContact[]
-}
+export type VacancySuggestionFields = { category: VacancyCategory; [key: string]: string }
 
 export type VacancySuggestion = {
   id: string
@@ -21,8 +17,8 @@ export type VacancySuggestion = {
 }
 
 export async function submitVacancySuggestion(fields: VacancySuggestionFields): Promise<void> {
-  const { error } = await supabase.rpc('submit_vacancy_for_review', { p_fields: fields })
-  if (error) throw new Error(error.message || 'Your vacancy suggestion could not be submitted.')
+  const { error } = await supabase.rpc('submit_public_vacancy', { p_fields: fields })
+  if (error) throw new Error(error.message || 'Your vacancy could not be submitted.')
 }
 
 export async function listVacancySuggestions(status: 'pending' | 'approved' | 'rejected' | 'all' = 'pending'): Promise<VacancySuggestion[]> {

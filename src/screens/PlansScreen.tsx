@@ -36,8 +36,8 @@ export function PlansScreen({
   user: User
   onSubscribed: (user: User) => void
 }) {
-  // Every plan in the server catalog stays purchasable; prices come from the
-  // server, never from the browser.
+  // Only active plans in the server catalog are purchasable; prices come from
+  // the server, never from the browser.
   // Inside the Android app, payment is Google Play Billing ONLY: Razorpay,
   // UPI and every mention of paying on the website are hidden. On the website
   // this is always false and the Razorpay flow renders exactly as before.

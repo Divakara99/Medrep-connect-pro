@@ -2,8 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { LoginScreen } from './screens/LoginScreen'
 import { AdminLoginScreen } from './screens/AdminLoginScreen'
 import { AdminMfaScreen } from './screens/AdminMfaScreen'
-import { VacancyLoginScreen } from './screens/VacancyLoginScreen'
-import { VacancyPortal } from './screens/VacancyPortal'
 import { AdminScreen } from './screens/AdminScreen'
 import type { UserTab } from './data/tabs'
 import { TopBar, Button, Modal, RefreshIconButton } from './components/ui'
@@ -21,7 +19,8 @@ import { PullToRefreshIndicator } from './components/PullToRefresh'
 import { usePullToRefresh } from './components/usePullToRefresh'
 import { ApplyConfirmSheet, JobDetail } from './components/JobDetail'
 import { VacancySuggestionForm } from './components/VacancySuggestionForm'
-import { clearMyApplicationCache, openApplication } from './data/apply'
+import { clearMyApplicationCache, openApplication, type ApplicationRecord } from './data/apply'
+import { listSavedVacancyIds, setVacancySaved } from './data/savedVacancies'
 import { clearProfileCache, profileCompletionIssues, refreshProfile, type Profile } from './data/profile'
 import { clearResumeCache, getLatestResume, type ResumeRecord } from './data/resume'
 import { clearNotificationCache, playNotifSound, refreshNotificationState, refreshNotificationsAndAlert, soundEnabled, unreadCount } from './data/notifications'
@@ -37,7 +36,7 @@ import { adsDiagnostics, initAds, preloadRewardedUnlock, showRewardedUnlock, typ
 import { pollForCompanyUnlock } from './data/companyUnlocks'
 import { buyJobUnlock, JOB_UNLOCK_VALIDITY_HOURS, paidJobUnlockAvailable } from './data/jobUnlock'
 
-type View = 'loading' | 'login' | 'admin-login' | 'admin-mfa' | 'vacancy-login' | 'user' | 'admin' | 'vacancy'
+type View = 'loading' | 'login' | 'admin-login' | 'admin-mfa' | 'user' | 'admin'
 
 /**
  * The job-seeker menu. Passes sit at the very end, without a gem or a badge:
@@ -53,9 +52,7 @@ const USER_MENU_ITEMS: { id: UserTab; label: string; icon: string }[] = [
 ]
 export default function App() {
   const [adminPortal] = useState(() => new URLSearchParams(window.location.search).get('portal') === 'admin')
-  // ?portal=vacancy: the vacancy team's own login and page (post and delete only).
-  const [vacancyPortal] = useState(() => new URLSearchParams(window.location.search).get('portal') === 'vacancy')
-  const portalLoginView: View = vacancyPortal ? 'vacancy-login' : adminPortal ? 'admin-login' : 'login'
+  const portalLoginView: View = adminPortal ? 'admin-login' : 'login'
   const [view, setView] = useState<View>('loading')
   const [authTimedOut, setAuthTimedOut] = useState(false)
   const [now, setClock] = useState(Date.now)
@@ -66,6 +63,7 @@ export default function App() {
   const [nav, setNav] = useState<{ tab: UserTab; stack: UserTab[] }>({ tab: 'home', stack: [] })
   const tab = nav.tab
   const [jobs, setJobs] = useState<Job[]>([])
+  const [savedJobIds, setSavedJobIds] = useState<Set<string>>(() => new Set())
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsError, setJobsError] = useState<string | null>(null)
   const [selectedJob, setSelectedJob] = useState<Job | null>(null)
@@ -93,25 +91,6 @@ export default function App() {
   void notifTick
 
   const applyAuthSnapshot = useCallback((snapshot: AuthSnapshot, resetTab = false) => {
-    if (vacancyPortal) {
-      // The team portal accepts only a vacancy team session. Anything else is
-      // signed out here, as the admin portal does for user sessions.
-      setUser(null)
-      if (snapshot.session.kind === 'vacancy') {
-        setView('vacancy')
-        return
-      }
-      setView('vacancy-login')
-      if (snapshot.session.kind !== 'none') window.setTimeout(() => { void doLogout() }, 0)
-      return
-    }
-    if (snapshot.session.kind === 'vacancy') {
-      // A team login has no place in the user or admin portals.
-      setUser(null)
-      setView(portalLoginView)
-      window.setTimeout(() => { void doLogout() }, 0)
-      return
-    }
     if (snapshot.session.kind === 'admin') {
       if (adminPortal) {
         setUser(null)
@@ -142,7 +121,7 @@ export default function App() {
       setUser(null)
       setView(portalLoginView)
     }
-  }, [adminPortal, portalLoginView, vacancyPortal])
+  }, [adminPortal, portalLoginView])
 
   /** Opens a tab, remembering the page it was opened from. */
   const navigate = useCallback((next: UserTab) => {
@@ -204,12 +183,22 @@ export default function App() {
     let mounted = true
     let generation = 0
     let newerAuthEvent = false
-    const timeout = window.setTimeout(() => { if (mounted) setAuthTimedOut(true) }, 10_000)
+    let timeout: number | undefined = window.setTimeout(() => { if (mounted) setAuthTimedOut(true) }, 10_000)
+    const clearRestoreTimeout = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout)
+      timeout = undefined
+    }
     const restore = (resetTab = false) => {
       const request = ++generation
+      clearRestoreTimeout()
+      setAuthTimedOut(false)
+      timeout = window.setTimeout(() => {
+        if (mounted && request === generation) setAuthTimedOut(true)
+      }, 10_000)
       void getAuthSnapshot()
         .then((snapshot) => {
           if (!mounted || request !== generation) return
+          clearRestoreTimeout()
           setAuthTimedOut(false)
           applyAuthSnapshot(snapshot, resetTab)
         })
@@ -218,23 +207,27 @@ export default function App() {
           // storage untouched and let the connection/retry screen handle it.
           // Showing the sign-in screen here makes a transient network or MFA
           // lookup error look like the saved session was discarded.
-          if (mounted && request === generation) setAuthTimedOut(true)
+          if (mounted && request === generation) {
+            clearRestoreTimeout()
+            setAuthTimedOut(true)
+          }
         })
     }
     const unsubscribe = onAuthStateChange((event) => {
       if (!mounted) return
       if (event === 'INITIAL_SESSION') {
-        if (!newerAuthEvent) { window.clearTimeout(timeout); restore() }
+        if (!newerAuthEvent) restore()
         return
       }
       newerAuthEvent = true
-      window.clearTimeout(timeout)
       if (event === 'PASSWORD_RECOVERY') {
+        clearRestoreTimeout()
         ++generation
         setRecoveryMode(true)
         setUser(null)
         setView(portalLoginView)
       } else if (event === 'SIGNED_OUT') {
+        clearRestoreTimeout()
         ++generation
         clearPaymentCache(); clearResumeCache(); clearMyApplicationCache(); clearSupportCache()
         clearJobs()
@@ -254,7 +247,7 @@ export default function App() {
     })
     // Supabase must finish restoring the persisted session before we decide
     // which page to show. Calling getSession earlier can briefly render login.
-    return () => { mounted = false; ++generation; window.clearTimeout(timeout); unsubscribe() }
+    return () => { mounted = false; ++generation; clearRestoreTimeout(); unsubscribe() }
   }, [portalLoginView, applyAuthSnapshot])
 
   // Keep time-based access in sync without a page reload. Recheck the server
@@ -279,6 +272,18 @@ export default function App() {
 
   const userId = user?.id
   const userEmail = user?.email ?? ''
+  useEffect(() => {
+    if (view !== 'user' || !userId) {
+      setSavedJobIds(new Set())
+      return
+    }
+    let active = true
+    void listSavedVacancyIds().then((ids) => { if (active) setSavedJobIds(ids) }).catch((error) => {
+      console.warn('Could not load saved vacancies.', error)
+    })
+    return () => { active = false }
+  }, [userId, view])
+
   useEffect(() => {
     if (view !== 'user' || !userId) {
       if (view === 'login' || view === 'admin-login') clearJobs()
@@ -433,6 +438,47 @@ export default function App() {
     // Start fetching the unlock video now, so tapping the button plays instead of
     // waiting. Free Android users only — subscribers have no video to watch.
     if (user && isAndroidApp() && !unlocked) preloadRewardedUnlock(user.id, j.id)
+  }
+
+  async function toggleSavedJob(job: Job) {
+    const saving = !savedJobIds.has(job.id)
+    try {
+      await setVacancySaved(job.id, saving)
+      setSavedJobIds((current) => {
+        const next = new Set(current)
+        if (saving) next.add(job.id)
+        else next.delete(job.id)
+        return next
+      })
+      showToast(saving ? 'Job saved.' : 'Job removed from saved jobs.', 'success')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not update saved jobs.', 'warning')
+    }
+  }
+
+  async function openAppliedJob(application: ApplicationRecord) {
+    const matchJob = (items: Job[]) => items.find((job) => {
+      if (application.jobId) return job.id === application.jobId
+      const sameTitle = job.title.trim().toLowerCase() === application.jobTitle.trim().toLowerCase()
+      const sameCompany = !application.company || !job.company || job.company.trim().toLowerCase() === application.company.trim().toLowerCase()
+      return sameTitle && sameCompany
+    })
+    let match = matchJob(jobs)
+    if (!match) {
+      try {
+        const refreshed = await loadVisibleJobs()
+        setJobs(refreshed)
+        match = matchJob(refreshed)
+      } catch {
+        showToast('Could not load this job right now. Try again shortly.', 'warning')
+        return
+      }
+    }
+    if (!match) {
+      showToast('This vacancy is no longer active or visible in the job feed.', 'warning')
+      return
+    }
+    openJob(match)
   }
 
   /**
@@ -636,14 +682,6 @@ export default function App() {
     return <AdminScreen onExit={onLogout} />
   }
 
-  if (view === 'vacancy-login') {
-    return <VacancyLoginScreen onAuthed={onAuthed} />
-  }
-
-  if (view === 'vacancy') {
-    return <VacancyPortal onExit={onLogout} />
-  }
-
   // User app
   return (
     <div
@@ -711,6 +749,8 @@ export default function App() {
         <HomeScreen
           user={user}
           jobs={jobs}
+          savedJobIds={savedJobIds}
+          onToggleSaved={toggleSavedJob}
           onOpenJob={openJob}
           onApply={requestApplication}
           onWatchUnlock={isAndroidApp() && !unlocked ? watchToUnlockCompany : undefined}
@@ -719,7 +759,7 @@ export default function App() {
         />
       )}
       {tab === 'priority' && user && (
-        <PriorityScreen user={user} jobs={jobs} onOpenJob={openJob} onApply={requestApplication} onWatchUnlock={isAndroidApp() && !unlocked ? watchToUnlockCompany : undefined} unlockingJobId={unlockingJobId} unlockStage={unlockStage} />
+        <PriorityScreen user={user} jobs={jobs} savedJobIds={savedJobIds} onToggleSaved={toggleSavedJob} onOpenJob={openJob} onApply={requestApplication} onWatchUnlock={isAndroidApp() && !unlocked ? watchToUnlockCompany : undefined} unlockingJobId={unlockingJobId} unlockStage={unlockStage} />
       )}
       {tab === 'plans' && user && (
         <PlansScreen user={user} onSubscribed={(u) => { setUser(u); showToast('Subscription active!') }} />
@@ -733,7 +773,13 @@ export default function App() {
           onProfileSaved={handleProfileSaved}
           onResumeChange={setResume}
           onBrowseJobs={() => navigate('home')}
+          onOpenApplication={(application) => { void openAppliedJob(application) }}
           onViewPasses={() => navigate('plans')}
+          onVacanciesChanged={() => { void refreshFromServer() }}
+          jobs={jobs}
+          savedJobIds={savedJobIds}
+          onToggleSavedJob={toggleSavedJob}
+          onOpenJob={openJob}
         />
       )}
 
@@ -854,7 +900,8 @@ export default function App() {
         onClose={() => setPostNewVacancyOpen(false)}
         onSubmitted={() => {
           setPostNewVacancyOpen(false)
-          showToast('Vacancy sent for admin approval. It will publish only if approved.', 'success')
+          void refreshFromServer()
+          showToast('Vacancy published and visible to job seekers.', 'success')
         }}
       />
       <JobDetail
