@@ -24,9 +24,11 @@ license testers, products, and signing configuration before distributing the
 bundle. EAS prints the completed build URL and AAB download link.
 
 The GitHub Actions **Expo Android** workflow also has an `android-app-bundle`
-job. It provisions JDK 21 and uses the runner's Android SDK, then uploads the
-`medrep-connect-expo-aab` artifact. That CI bundle uses the generated debug
-signing key for build verification; use EAS-managed signing for a Play upload.
+job. It provisions JDK 21 and uses the runner's Android SDK, signs with the
+existing `ANDROID_KEYSTORE_*` GitHub Actions secrets, and checks the uploaded
+bundle against the Play upload-certificate SHA-1 before publishing the
+`medrep-connect-expo-aab` artifact. If the secret key does not match Play,
+the job fails rather than uploading a wrongly signed bundle.
 
 ## Local development
 

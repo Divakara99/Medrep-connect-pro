@@ -1,1 +1,1 @@
-Post vacancies with multiple named hiring contacts and phone numbers. Choose the right contact when applying. Template downloads now save correctly on Android. Job suggestions remain private until admin approval.
+Save jobs to your account and manage your own posted vacancies. Filter by multiple categories, headquarters, and job types using checkboxes. Three-, six-, and twelve-month passes are no longer offered for new purchases; existing access remains unchanged.
