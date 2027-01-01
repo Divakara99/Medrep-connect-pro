@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Button, Input, Select, Textarea, Card, Badge } from './ui'
-import { getProfile, hasPersistedProfile, newEducation, newExperience, refreshProfile, saveProfile, profileCompletionIssues, type Education, type Experience, type Profile } from '../data/profile'
+import { getProfile, newEducation, newExperience, refreshProfile, saveProfile, profileCompletionIssues, type Education, type Experience, type Profile } from '../data/profile'
 import { updateCurrentPhone } from '../data/auth'
 import type { ResumeRecord } from '../data/resume'
 import { ResumeCard } from './ResumeCard'
@@ -19,12 +19,9 @@ export const ProfileEditor = forwardRef<
     phone?: string
     onSaved?: (p: Profile) => void
     onResumeChange?: (resume: ResumeRecord | null) => void
-    readOnly?: boolean
-    onRequestEdit?: () => void
-    onProfileReady?: (hasExistingProfile: boolean) => void
   }
 >(function ProfileEditor(
-  { email, phone, onSaved, onResumeChange, readOnly = false, onRequestEdit, onProfileReady },
+  { email, phone, onSaved, onResumeChange },
   ref,
 ) {
   const [p, setP] = useState<Profile>(() => {
@@ -39,7 +36,6 @@ export const ProfileEditor = forwardRef<
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(true)
-  const [profileStatusReady, setProfileStatusReady] = useState(false)
   // Never overwrite fields the user has already started typing into.
   const dirty = useRef(false)
 
@@ -54,11 +50,9 @@ export const ProfileEditor = forwardRef<
         ? INDIAN_CITY_SUGGESTIONS.some((city) => city.toLowerCase() === remote.city?.toLowerCase()) ? remote.city : '__other__'
         : '')
       setRolesText((remote.preferredRoles ?? []).join(', '))
-      onProfileReady?.(hasPersistedProfile(email))
-      setProfileStatusReady(true)
     })
     return () => { alive = false }
-  }, [email, phone, onProfileReady])
+  }, [email, phone])
 
 
   function update(patch: Partial<Profile>) {
@@ -154,20 +148,7 @@ export const ProfileEditor = forwardRef<
 
       {expanded && (
         <div id="application-profile-fields" className="space-y-4">
-          {readOnly && profileStatusReady && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-brand-50 px-3 text-sm font-bold text-brand-800 ring-1 ring-brand-200 transition hover:bg-brand-100 active:scale-95"
-                onClick={onRequestEdit}
-                aria-label="Edit profile"
-                title="Edit profile"
-              >
-                <PencilIcon /> Edit profile
-              </button>
-            </div>
-          )}
-          <fieldset disabled={readOnly} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:opacity-90">
+          <fieldset className="m-0 min-w-0 space-y-4 border-0 p-0">
           <ResumeCard onResumeChange={onResumeChange} />
 
       <Card className="p-4 space-y-3">
@@ -351,13 +332,5 @@ function EditLabel({ label, inputId }: { label: string; inputId: string }) {
     <div className="mb-1">
       <label htmlFor={inputId} className="text-sm font-bold tracking-wide text-slate-700">{label}</label>
     </div>
-  )
-}
-
-function PencilIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m16 4 4 4M4 20l4-.8L19 8a2.1 2.1 0 0 0-3-3L5 16l-1 4Z" />
-    </svg>
   )
 }

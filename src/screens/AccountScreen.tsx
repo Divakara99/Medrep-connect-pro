@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Button, Card, Badge } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { ProfileEditor, type ProfileEditorHandle } from '../components/ProfileEditor'
@@ -53,11 +53,7 @@ export function AccountScreen({
   const editorRef = useRef<ProfileEditorHandle>(null)
   const photoInput = useRef<HTMLInputElement>(null)
   const [photoPath, setPhotoPath] = useState(() => getProfile(user.email).photoPath ?? '')
-  const [profileEditing, setProfileEditing] = useState(false)
   const [keyboardOpen, setKeyboardOpen] = useState(false)
-  const onProfileReady = useCallback((hasExistingProfile: boolean) => {
-    setProfileEditing(!hasExistingProfile)
-  }, [])
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
   const visiblePhotoUrl = photoPath ? photoUrl : null
   const [photoBusy, setPhotoBusy] = useState(false)
@@ -277,11 +273,7 @@ export function AccountScreen({
         ref={editorRef}
         email={user.email}
         phone={user.phone}
-        readOnly={!profileEditing}
-        onRequestEdit={() => setProfileEditing(true)}
-        onProfileReady={onProfileReady}
         onSaved={(profile) => {
-          setProfileEditing(false)
           onSubscribed({ ...user, phone: profile.phone })
           onProfileSaved(profile)
         }}
@@ -516,8 +508,6 @@ export function AccountScreen({
           <Button
             variant="primary"
             className="flex-1"
-            disabled={!profileEditing}
-            title={!profileEditing ? 'Tap Edit profile above to make changes' : 'Save profile'}
             onClick={() => editorRef.current?.save()}
           >
             💾 Save profile
