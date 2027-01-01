@@ -86,6 +86,9 @@ try {
   `)
 
   const migration = await readFile(new URL('../supabase/support_requests.sql', import.meta.url), 'utf8')
+  const app = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /accessibilityLabel=\{`\$\{expanded \? 'Hide' : 'View'\} ticket \$\{row\.subject\}, status \$\{statusLabel\}`\}/, 'support ticket cards are accessible, clickable controls')
+  assert.match(app, /setExpandedTicketId\(expanded \? null : row\.id\)/, 'tapping a ticket toggles its details open and closed')
   await db.exec(migration)
   await db.exec(migration) // Repeatable migration must keep the same rules.
 
