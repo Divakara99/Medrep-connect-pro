@@ -21,9 +21,9 @@ async function prepareAds(): Promise<boolean> {
 export function NativeContentAds({ enabled }: { enabled: boolean }) {
   const [ready, setReady] = useState(false)
   useEffect(() => { let alive=true; if(enabled) void prepareAds().then((ok)=>{if(alive)setReady(ok)}); return ()=>{alive=false} }, [enabled])
-  if (!enabled || !ready) return null
-  return <View style={{ minHeight: 50, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    <BannerAd unitId={AD_BANNER_UNIT} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdFailedToLoad={() => undefined} />
+  if (!enabled) return null
+  return <View style={{ height: 56, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
+    {ready ? <BannerAd unitId={AD_BANNER_UNIT} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdFailedToLoad={() => undefined} /> : null}
   </View>
 }
 
@@ -39,7 +39,7 @@ export async function watchRewardedUnlock(userId: string, jobId: string): Promis
     const subscriptions = [
       ad.addAdEventListener(RewardedAdEventType.LOADED, () => { void ad.show().catch((error) => finish(false, error instanceof Error ? error.message : 'The video could not be shown.')) }),
       ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earned = true }),
-      ad.addAdEventListener(AdEventType.CLOSED, () => finish(earned, earned ? undefined : 'Watch the complete video to receive the company-name unlock.')),
+      ad.addAdEventListener(AdEventType.CLOSED, () => finish(earned, earned ? undefined : 'Watch the complete video to unlock contact details.')),
       ad.addAdEventListener(AdEventType.ERROR, (error) => finish(false, error.message || 'No rewarded video is available right now.')),
     ]
     const timeout = setTimeout(() => finish(false, 'No rewarded video became available. Try again later.'), 30_000)

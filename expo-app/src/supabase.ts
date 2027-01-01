@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto'
-import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createClient } from '@supabase/supabase-js'
+import * as SecureStore from 'expo-secure-store'
 
 // These are the same public Supabase project credentials used by the current
 // client. For another environment, set EXPO_PUBLIC_SUPABASE_URL and
@@ -12,8 +12,14 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     autoRefreshToken: true,
     detectSessionInUrl: false,
+    // The refresh token is an auth credential, not app state; keep it in the
+    // platform secure store. Profile, saved jobs, and application state stay in Supabase.
     persistSession: true,
-    storage: AsyncStorage,
+    storage: {
+      getItem: (key) => SecureStore.getItemAsync(key),
+      setItem: (key, value) => SecureStore.setItemAsync(key, value),
+      removeItem: (key) => SecureStore.deleteItemAsync(key),
+    },
     storageKey: 'mrc_supabase_auth_v1',
   },
 })
@@ -44,6 +50,8 @@ export type Vacancy = {
   pinned?: boolean
   postedAt?: number
   companyUnlocked?: boolean
+  contactUnlocked?: boolean
+  contactUnlockExpiresAt?: string | null
   unlockExpiresAt?: string | null
   jobUnlocked?: boolean
   jobUnlockExpiresAt?: string | null
@@ -57,8 +65,11 @@ export async function loadVacancies(): Promise<Vacancy[]> {
 }
 
 export function isContactUnlocked(job: Vacancy): boolean {
-  return typeof job.contact === 'string' || typeof job.manager === 'string'
-    || typeof job.managerEmail === 'string' || Array.isArray(job.hiringContacts)
+  // The secure list_visible_jobs RPC omits contact fields unless this server-
+  // computed flag is true. Never infer permission from a stale local value.
+  return job.contactUnlocked === true && (typeof job.contact === 'string' || typeof job.cleanedPhone === 'string'
+    || typeof job.managerAltPhone === 'string' || typeof job.manager === 'string'
+    || typeof job.managerEmail === 'string' || Array.isArray(job.hiringContacts))
 }
 
 export function formatMobile(raw?: string): string {

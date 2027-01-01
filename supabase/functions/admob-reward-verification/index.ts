@@ -5,7 +5,7 @@ import { createAdminClient } from '../_shared/supabase.ts'
  * AdMob rewarded server-side verification (SSV) callback.
  *
  * Google — not the phone — calls this GET endpoint when a rewarded video
- * completes. It is the ONLY way a company-name unlock is granted:
+ * completes. It is the ONLY way a one-hour contact unlock is granted:
  *
  *   1. `verify_jwt` is OFF for this function (supabase/config.toml): Google
  *      carries no Supabase JWT. Security comes from Google's ECDSA signature,

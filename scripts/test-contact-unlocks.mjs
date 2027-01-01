@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const migration = await readFile(new URL('../supabase/contact_unlocks.sql', import.meta.url), 'utf8')
+const app = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
+const client = await readFile(new URL('../expo-app/src/supabase.ts', import.meta.url), 'utf8')
+const ads = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
+const expoPackage = JSON.parse(await readFile(new URL('../expo-app/package.json', import.meta.url), 'utf8'))
+
+assert.match(migration, /ALTER COLUMN expires_at SET DEFAULT \(now\(\) \+ interval '1 hour'\)/)
+assert.match(migration, /cu\.expires_at > now\(\)/)
+assert.match(migration, /'company', coalesce\(v\.meta ->> 'company_name'/)
+assert.match(migration, /'contactUnlocked'/)
+assert.match(migration, /lower\(m\.key\) !~ '\(contact\|phone\|email\|manager\|hiring\|recruiter\)'/)
+assert.match(migration, /ua\.subscribed_until > now\(\)/)
+assert.match(migration, /RAISE EXCEPTION 'Unlock this job’s contact details before applying\.'/)
+assert.match(migration, /FOR SELECT TO authenticated USING \(user_id = \(SELECT auth\.uid\(\)\)\)/)
+assert.match(migration, /REVOKE ALL ON FUNCTION public\.record_application\(jsonb\) FROM PUBLIC, anon, authenticated/)
+
+assert.doesNotMatch(client, /AsyncStorage|localStorage/)
+assert.equal(expoPackage.dependencies?.['@react-native-async-storage/async-storage'], undefined)
+assert.match(client, /persistSession: true/)
+assert.match(client, /SecureStore\.getItemAsync/)
+assert.match(client, /SecureStore\.setItemAsync/)
+assert.match(client, /job\.contactUnlocked === true/)
+assert.match(app, /updated\?\.contactUnlocked/)
+assert.match(app, /Founder: M Divakar Reddy/)
+assert.match(app, /contact details are available for one hour/i)
+assert.match(app, /\['home','priority','applications','account'\]/)
+assert.match(app, /Location: \$\{job\.location/)
+assert.match(app, /Salary: \$\{job\.salary/)
+assert.match(app, /Experience: \$\{job\.experience/)
+assert.match(ads, /height: 56/)
+assert.doesNotMatch(app, /Watch video to reveal company name|company name only/)
+
+console.log('contact unlocks: public company, SSV-only one-hour contacts, paid bypass, server-checked application access, Supabase-only Expo state, attribution, and compact Applied banner — passed')
