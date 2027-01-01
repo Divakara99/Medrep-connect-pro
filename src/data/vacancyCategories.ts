@@ -9,6 +9,7 @@ export type VacancyCategory =
   | 'Work From Home (WFH)'
   | 'Hospital / Institutional (KAM)'
   | 'Delivery / Logistics'
+  | 'Other'
   | 'Others / General'
 
 export type VacancyField = {
@@ -24,7 +25,7 @@ const f = (key: string, label: string, kind: VacancyField['kind'] = 'text', opti
 export const VACANCY_CATEGORIES: readonly VacancyCategory[] = [
   'MR / Business Executive', 'ASM / ABM', 'RSM / RM', 'ZSM / NSM',
   'E-Commerce / Quick Commerce', 'FMCG Sales (SO / TSI / DSR)', 'Part-Time / Freelance',
-  'Work From Home (WFH)', 'Hospital / Institutional (KAM)', 'Delivery / Logistics', 'Others / General',
+  'Work From Home (WFH)', 'Hospital / Institutional (KAM)', 'Delivery / Logistics', 'Other', 'Others / General',
 ]
 
 export const UNIVERSAL_REQUIRED: readonly VacancyField[] = [
@@ -59,6 +60,7 @@ export const CATEGORY_FIELDS: Record<VacancyCategory, { required: readonly Vacan
   'Work From Home (WFH)': { required: [f('work_mode', 'Work mode', 'select', ['Remote', 'Hybrid']), f('languages_required', 'Languages required'), f('shift_timing', 'Shift timing'), f('equipment_required', 'Equipment required', 'multi', ['Laptop', 'Phone', 'Wi-Fi'])], optional: [company, salary, f('fixed_vs_variable', 'Fixed vs variable'), f('location_preference', 'Location preference'), f('email', 'Email', 'email', undefined, 'name@company.com'), desc] },
   'Hospital / Institutional (KAM)': { required: [company, division, f('hospital_type', 'Hospital type', 'select', ['Corporate', 'Nursing Home', 'Govt']), hq, city, state], optional: [salary, f('specialty_exposure', 'Specialty exposure', 'text', undefined, 'e.g. ICU, Oncology'), f('tender_contract_exp', 'Tender / contract experience'), desc] },
   'Delivery / Logistics': { required: [company, f('hub_station_name', 'Hub / station name'), f('pincode_zone', 'Pincode / zone'), f('shift_window', 'Shift window'), f('vehicle_type', 'Vehicle type', 'select', ['Bike', 'Cycle', 'EV']), f('driving_license_required', 'Driving license required', 'select', ['Yes', 'No']), f('pay_type', 'Pay type')], optional: [f('joining_bonus', 'Joining bonus'), f('fuel_allowance', 'Fuel allowance'), f('smartphone_required', 'Smartphone required', 'select', ['Yes', 'No']), f('kyc_docs_required', 'KYC documents required', 'multi', ['Aadhaar', 'PAN']), desc] },
+  'Other': { required: [f('department_unit', 'Department / unit'), workMode, city, state], optional: [company, salary, f('employment_type', 'Employment type', 'select', ['Full-time', 'Contract', 'Intern']), f('working_days', 'Working days'), age, f('email', 'Email', 'email', undefined, 'name@company.com'), desc] },
   'Others / General': { required: [f('department_unit', 'Department / unit'), workMode, city, state], optional: [company, salary, f('employment_type', 'Employment type', 'select', ['Full-time', 'Contract', 'Intern']), f('working_days', 'Working days'), age, f('email', 'Email', 'email', undefined, 'name@company.com'), desc] },
 }
 
