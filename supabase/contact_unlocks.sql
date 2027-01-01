@@ -141,7 +141,7 @@ BEGIN
     RAISE EXCEPTION 'Unlock this job’s contact details before applying.' USING ERRCODE = '42501';
   END IF;
   channel := lower(coalesce(p_payload ->> 'channel', 'email'));
-  IF channel NOT IN ('email', 'whatsapp') THEN
+  IF channel NOT IN ('email', 'whatsapp', 'call') THEN
     RAISE EXCEPTION 'Unsupported application channel.' USING ERRCODE = '22023';
   END IF;
   caller_email := coalesce(nullif(btrim(auth.jwt() ->> 'email'), ''), '');

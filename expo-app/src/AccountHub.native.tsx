@@ -14,9 +14,9 @@ function AccountRow({ icon, title, detail, onPress }: { icon: keyof typeof Ionic
   </Pressable>
 }
 
-export default function AccountHub({ name, email, onProfile, onSupport, onPlans, onMyVacancies, onSavedJobs, onSignOut }: { name: string; email: string; onProfile: () => void; onSupport: () => void; onPlans: () => void; onMyVacancies: () => void; onSavedJobs: () => void; onSignOut: () => void }) {
+export default function AccountHub({ name, email, onProfile, onSupport, onPlans, onMyVacancies, onSavedJobs, onPrivacy, onTerms, onSignOut }: { name: string; email: string; onProfile: () => void; onSupport: () => void; onPlans: () => void; onMyVacancies: () => void; onSavedJobs: () => void; onPrivacy: () => void; onTerms: () => void; onSignOut: () => void }) {
   return <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 24 }}>
-    <View style={{ gap: 5, paddingVertical: 5 }}><Text style={{ color: navy, fontSize: 23, fontWeight: '900' }}>Account</Text><Text style={{ color: muted, fontSize: 13 }}>Manage your profile, support, and access passes.</Text></View>
+    <View style={{ gap: 5, paddingVertical: 5 }}><Text style={{ color: muted, fontSize: 13 }}>Manage your profile, support, access passes and legal preferences.</Text></View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 18, backgroundColor: '#ffffff', borderWidth: 1, borderColor: line }}>
       <View style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: '#edf3ff', alignItems: 'center', justifyContent: 'center' }}><Ionicons name="person" size={24} color={blue}/></View>
       <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '900', fontSize: 15 }}>{name || 'Your profile'}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 12 }}>{email}</Text></View>
@@ -26,6 +26,8 @@ export default function AccountHub({ name, email, onProfile, onSupport, onPlans,
     <AccountRow icon="bookmark-outline" title="Saved jobs" detail="Return to vacancies bookmarked to your account" onPress={onSavedJobs}/>
     <AccountRow icon="chatbubbles-outline" title="Support & tickets" detail="Get help and follow replies to your support requests" onPress={onSupport}/>
     <AccountRow icon="card-outline" title="Passes & pricing" detail="See active access and securely purchase a pass" onPress={onPlans}/>
+    <AccountRow icon="shield-checkmark-outline" title="Privacy Policy" detail="Data use, applications, advertising and your choices" onPress={onPrivacy}/>
+    <AccountRow icon="document-text-outline" title="Terms & Conditions" detail="App usage, vacancy responsibilities and disclaimers" onPress={onTerms}/>
     <Pressable onPress={onSignOut} style={{ alignSelf: 'flex-start', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: '#fecaca', flexDirection: 'row', alignItems: 'center', gap: 7 }}><Ionicons name="log-out-outline" size={17} color="#b42318"/><Text style={{ color: '#b42318', fontSize: 12, fontWeight: '800' }}>Sign out</Text></Pressable>
   </ScrollView>
 }

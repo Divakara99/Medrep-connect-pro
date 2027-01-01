@@ -22,8 +22,11 @@ export function NativeContentAds({ enabled }: { enabled: boolean }) {
   const [ready, setReady] = useState(false)
   useEffect(() => { let alive=true; if(enabled) void prepareAds().then((ok)=>{if(alive)setReady(ok)}); return ()=>{alive=false} }, [enabled])
   if (!enabled) return null
-  return <View style={{ height: 56, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    {ready ? <BannerAd unitId={AD_BANNER_UNIT} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdFailedToLoad={() => undefined} /> : null}
+  // Use the fixed 50dp mobile banner in a 56dp reserved slot so it cannot
+  // be clipped by the bottom navigation. Refresh cadence is controlled by the
+  // AdMob ad-unit dashboard setting (60 seconds or the configured interval).
+  return <View style={{ height: 56, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
+    {ready ? <BannerAd unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdFailedToLoad={() => undefined} /> : null}
   </View>
 }
 

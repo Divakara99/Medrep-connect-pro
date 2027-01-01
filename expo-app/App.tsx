@@ -12,6 +12,7 @@ import { formatMobile, isContactUnlocked, loadVacancies, supabase, whatsappNumbe
 import { listSavedVacancyIds, setVacancySaved } from './src/savedVacancies'
 import PlanCheckout from './src/PlanCheckout'
 import AccountHub from './src/AccountHub.native'
+import LegalPage from './src/LegalPage.native'
 import MyPostedVacanciesScreen from './src/MyPostedVacancies.native'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
@@ -25,7 +26,7 @@ import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGO
 import { JOB_TYPE_OPTIONS, matchesJobTypes, type JobTypeOption } from '../src/data/jobTypeFilter'
 
 type TabKey = 'home' | 'priority' | 'applications' | 'account'
-type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans' | 'myVacancies' | 'savedJobs'
+type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans' | 'myVacancies' | 'savedJobs' | 'privacy' | 'terms'
 type NativeApplication = { id: string; jobId?: string; jobTitle: string; company?: string; manager?: string; channel?: string; to?: string; sentAt?: number; resumeFileName?: string }
 type NativeRequest = { id: string; kind: string; subject: string; message?: string; details?: Record<string, unknown>; status: string; admin_reply?: string | null; created_at: string }
 type ResumeRecord = { id: string; file_name: string; mime_type: string; size_bytes: number; storage_path: string; uploaded_at: string; expires_at: string }
@@ -65,11 +66,77 @@ function visibleCategoryFields(job: Vacancy): Array<{ label: string; value: stri
   if (!isVacancyCategory(job.category)) return []
   const config = CATEGORY_FIELDS[job.category]
   return [...config.required, ...config.optional]
-    .filter((field) => !['salary','job_description','experience','qualification'].includes(field.key))
+    .filter((field) => !['salary','job_description','experience','qualification','company_name','company','division','hq','regional_hq','location'].includes(field.key))
     .map((field) => ({ label: field.label, raw: job.meta?.[field.key] }))
     .filter((field) => field.raw !== undefined && field.raw !== null && (typeof field.raw !== 'string' || field.raw.trim()) && (!Array.isArray(field.raw) || field.raw.length > 0))
-    .map((field) => ({ label: field.label, value: Array.isArray(field.raw) ? field.raw.join(', ') : String(field.raw) }))
+    .map((field) => ({ label: field.label, value: cleanJobField(field.label, Array.isArray(field.raw) ? field.raw.join(', ') : String(field.raw)) }))
 }
+function cleanJobField(label: string, value?: string): string {
+  if (!value?.trim()) return ''
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const prefix = new RegExp(`^(?:${escaped}\\s*:\\s*)+`, 'i')
+  return value.trim().replace(prefix, '').replace(/[\\s.]+$/, '').trim()
+}
+
+function cleanJobTitle(value: string): string {
+  let title = value.trim()
+  const duplicateSuffix = /\s+(\([^()]+\))\s+\1$/
+  while (duplicateSuffix.test(title)) title = title.replace(duplicateSuffix, ' $1')
+  return title
+}
+
+function cleanJobDescription(job: Vacancy): string {
+  const qualification = cleanJobField('Qualification', job.qualification).toLowerCase()
+  return (job.description ?? '').split(/\r?\n/).map((line) => {
+    let cleaned = line.trim().replace(/\b(Division|Qualification)\s*:\s*(?:\1\s*:\s*)+/gi, '$1: ')
+    const qualificationLine = cleaned.match(/^Qualification\s*:\s*(.+)$/i)
+    if (qualificationLine && qualification && cleanJobField('Qualification', qualificationLine[1]).toLowerCase() === qualification) return ''
+    const divisionLine = cleaned.match(/^Division\s*:\s*(.+)$/i)
+    if (divisionLine && cleanJobField('Division', divisionLine[1]).toLowerCase() === cleanJobField('Division', job.division).toLowerCase()) return ''
+    cleaned = cleaned.replace(/^Description\s*:\s*/i, '')
+    return cleaned
+  }).filter(Boolean).join('\n').trim()
+}
+
+function jobDetails(job: Vacancy): Array<{ label: string; value: string }> {
+  const rows: Array<{ label: string; value: string }> = [
+    { label: 'Posted', value: formatPostedDate(job.postedAt) },
+    { label: 'Experience', value: cleanJobField('Experience', job.experience) },
+    { label: 'Qualification', value: cleanJobField('Qualification', job.qualification) },
+    { label: 'Division', value: cleanJobField('Division', job.division) },
+    { label: 'HQ / Area', value: cleanJobField('HQ / Area', job.hq) },
+    { label: 'Age limit', value: cleanJobField('Age limit', job.ageLimit) },
+    { label: 'Vacancies', value: cleanJobField('Vacancies', job.vacancyCount) },
+    { label: 'Salary', value: cleanJobField('Salary', job.salary) },
+  ].filter((row) => Boolean(row.value))
+  const seen = new Set(rows.map((row) => row.label.toLowerCase()))
+  for (const row of visibleCategoryFields(job)) {
+    const key = row.label.toLowerCase()
+    if (!seen.has(key)) { rows.push(row); seen.add(key) }
+  }
+  return rows
+}
+
+function formatJobShare(job: Vacancy, includeContacts = false): string {
+  const description = cleanJobDescription(job)
+  const fields = [
+    `*Job Title:* ${cleanJobTitle(job.title)}`,
+    job.company ? `*Company:* ${job.company.trim()}` : '',
+    job.location ? `*Location:* ${cleanJobField('Location', job.location)}` : '',
+    job.hq ? `*HQ / Area:* ${cleanJobField('HQ / Area', job.hq)}` : '',
+    job.division ? `*Division:* ${cleanJobField('Division', job.division)}` : '',
+    job.qualification ? `*Qualification:* ${cleanJobField('Qualification', job.qualification)}` : '',
+    job.salary ? `*Salary:* ${cleanJobField('Salary', job.salary)}` : '',
+    job.experience ? `*Experience:* ${cleanJobField('Experience', job.experience)}` : '',
+    description ? `*Description:* ${description}` : '',
+  ].filter(Boolean)
+  const phone = job.cleanedPhone || job.contact || job.hiringContacts?.[0]?.phone
+  const contactName = job.manager || job.hiringContacts?.[0]?.name || 'Hiring contact'
+  if (includeContacts && phone) fields.push(`*Contact:* ${contactName}${job.managerDesignation ? ` · ${job.managerDesignation}` : ''} — +91 ${formatMobile(phone)}`)
+  fields.push('', 'Apply now via MedRep Connect Pro!', 'https://play.google.com/store/apps/details?id=in.medrepconnect.app')
+  return fields.join('\n')
+}
+
 function matchesCategory(job: Vacancy, selected: readonly string[]): boolean {
   if (selected.length === 0) return true
   const category = (job.category ?? '').toLowerCase()
@@ -176,7 +243,7 @@ export default function App() {
   const [suggestBusy, setSuggestBusy] = useState(false)
   const [suggest, setSuggest] = useState({ category: VACANCY_CATEGORIES[0], values: {} as Record<string, string> })
   const [suggestErrors, setSuggestErrors] = useState<Record<string, string>>({})
-  const contentMax = Math.min(width - 32, 720)
+  const contentMax = Math.min(width, 760)
 
   const refreshJobs = useCallback(async () => {
     setJobsLoading(true)
@@ -631,7 +698,7 @@ export default function App() {
     }
   }
 
-  async function startApplication(job: Vacancy, destination: string, channel: 'whatsapp' | 'email', contactName: string) {
+  async function startApplication(job: Vacancy, destination: string, channel: 'whatsapp' | 'email' | 'call', contactName: string) {
     // A visible contact row is not authorization: re-read the Supabase RPC at
     // tap time so an expired unlock cannot open a message composer.
     const { data: liveJobs, error: accessError } = await supabase.rpc('list_visible_jobs')
@@ -640,6 +707,20 @@ export default function App() {
       if (liveJob) { setJobs((current) => current.map((item) => item.id === liveJob.id ? liveJob : item)); setSelectedJob(liveJob) }
       else if (accessError) setSelectedJob(null)
       Alert.alert('Contacts locked', accessError ? 'Contact access could not be checked. Reconnect and try again.' : 'Unlock this job’s contact details before applying.')
+      return
+    }
+    if (channel === 'call') {
+      const digits = formatMobile(destination)
+      if (!/^[6-9]\d{9}$/.test(digits)) { Alert.alert('Invalid contact', 'This hiring contact number cannot be dialed.'); return }
+      try { await Linking.openURL(`tel:+91${digits}`) }
+      catch { Alert.alert('Could not open phone', 'Allow the phone app to open and try again.'); return }
+      const { error } = await supabase.rpc('record_application', { p_payload: {
+        jobId: job.id, jobTitle: job.title, company: job.company, manager: contactName,
+        channel: 'call', to: `+91${digits}`, applicantName: profile.full_name || 'Job seeker',
+        subject: `Call regarding ${job.title}`, body: 'Call initiated from MedRep Connect Pro.',
+        location: job.location, hq: job.hq, salary: job.salary, experience: job.experience,
+      } })
+      if (error) Alert.alert('Call opened', 'The phone dialer opened, but this call could not be added to application history.')
       return
     }
     const educationComplete = (profile.educationEntries ?? []).some((entry) => Boolean(entry.level.trim() && entry.course.trim() && entry.institution.trim() && entry.year.trim())) || (profile.education ?? '').split('\n').some((line) => line.split('·').slice(0,3).every((part) => part.trim().length > 0))
@@ -708,6 +789,8 @@ Job description: ${job.description}` : '', '',
     : accountPanel === 'plans' ? 'Passes & pricing'
     : accountPanel === 'myVacancies' ? 'My vacancies'
     : accountPanel === 'savedJobs' ? 'Saved jobs'
+    : accountPanel === 'privacy' ? 'Privacy Policy'
+    : accountPanel === 'terms' ? 'Terms & Conditions'
     : tab === 'priority' ? 'Priority jobs'
     : tab === 'applications' ? 'Applied jobs'
     : tab === 'account' ? 'Account'
@@ -740,12 +823,14 @@ Job description: ${job.description}` : '', '',
         {accountPanel === 'notifications' && <NotificationsScreen rows={notifications} loading={panelBusy} onRefresh={() => void openNotifications()} />}
         {accountPanel === 'main' && (tab === 'home' || tab === 'priority') ? <JobsScreen {...{ tab, jobs, visibleJobs, savedJobIds, onToggleSaved: toggleSavedJob, jobsLoading, jobsError, refreshing, search, setSearch, jobFilters, setJobFilters, setRefreshing, refreshJobs, onSelect: setSelectedJob }} /> : null}
         {accountPanel === 'main' && tab === 'applications' && <ApplicationsPanel rows={applications} loading={panelBusy} onRefresh={() => void openApplications()} onOpenJob={(application) => { void openAppliedJob(application) }} />}
-        {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} onProfile={() => setAccountPanel('profile')} onMyVacancies={() => setAccountPanel('myVacancies')} onSavedJobs={() => setAccountPanel('savedJobs')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onSignOut={() => { void supabase.auth.signOut() }} />}
+        {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} onProfile={() => setAccountPanel('profile')} onMyVacancies={() => setAccountPanel('myVacancies')} onSavedJobs={() => setAccountPanel('savedJobs')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onPrivacy={() => setAccountPanel('privacy')} onTerms={() => setAccountPanel('terms')} onSignOut={() => { void supabase.auth.signOut() }} />}
         {accountPanel === 'myVacancies' && tab === 'account' && <MyPostedVacanciesScreen onChanged={() => { void refreshJobs() }} />}
         {accountPanel === 'savedJobs' && tab === 'account' && <SavedJobsPanel jobs={jobs} savedJobIds={savedJobIds} onToggleSaved={toggleSavedJob} onSelect={setSelectedJob} />}
         {accountPanel === 'profile' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
         {accountPanel === 'support' && tab === 'account' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
         {accountPanel === 'plans' && tab === 'account' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
+        {accountPanel === 'privacy' && tab === 'account' && <LegalPage kind="privacy" />}
+        {accountPanel === 'terms' && tab === 'account' && <LegalPage kind="terms" />}
       </View>
       <NativeContentAds enabled={accountPanel === 'main' && ['home','priority','applications','account'].includes(tab)} />
       <View style={s.tabBar}>{TABS.map((item) => <Pressable key={item.id} onPress={() => { setAccountPanel('main'); setTab(item.id); if (item.id === 'applications') void openApplications() }} style={s.tabItem}><Ionicons name={item.icon} size={20} color={tab === item.id ? C.brand : C.muted} /><Text style={[s.tabText, tab === item.id && s.tabTextActive]}>{item.label}</Text></Pressable>)}</View>
@@ -810,7 +895,7 @@ function JobsScreen(props: {
   function applyFilters() { props.setJobFilters(draftFilters); setFiltersOpen(false) }
   function resetFilters() { setDraftFilters(EMPTY_JOB_FILTERS); props.setJobFilters(EMPTY_JOB_FILTERS); setFiltersOpen(false) }
   return <View style={{ flex: 1, minHeight: 0 }}>
-    <View style={s.titleRow}><View><Text style={s.screenSub}>{props.visibleJobs.length} verified opening{props.visibleJobs.length === 1 ? '' : 's'}</Text></View><View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>LIVE</Text></View></View>
+    <View style={[s.titleRow,{marginBottom:8,paddingTop:4,minHeight:28}]}><View><Text style={s.screenSub}>{props.visibleJobs.length} verified opening{props.visibleJobs.length === 1 ? '' : 's'}</Text></View><View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>LIVE</Text></View></View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <View style={[s.searchBox, { flex: 1, minWidth: 0 }]}><Ionicons name="search" size={19} color={C.muted} /><TextInput value={props.search} onChangeText={props.setSearch} placeholder="Search roles, companies, cities" placeholderTextColor="#94a3b8" style={s.searchInput} returnKeyType="search" />{props.search ? <Pressable onPress={() => props.setSearch('')}><Ionicons name="close-circle" size={18} color={C.muted} /></Pressable> : null}</View>
       <Pressable onPress={openFilters} accessibilityRole="button" accessibilityLabel="Open job filters" style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: C.brand, backgroundColor: C.white }}><Ionicons name="options-outline" size={17} color={C.brand}/><Text style={{ color: C.brand, fontSize: 12, fontWeight: '800' }}>Filter</Text></Pressable>
@@ -869,7 +954,7 @@ function formatPostedDate(timestamp?: number): string {
 
 const JobCard = memo(function JobCard({ job, onPress, saved = false, onToggleSaved }: { job: Vacancy; onPress: () => void; saved?: boolean; onToggleSaved: (job: Vacancy) => void }) {
   const companyVisible = Boolean(job.company)
-  const shareText = [`${job.title}${job.company ? ` at ${job.company}` : ''}`, `Location: ${job.location || 'Not specified'}`, `HQ: ${job.hq || 'Not specified'}`, `Salary: ${job.salary || 'Not specified'}`, `Experience: ${job.experience || 'Not specified'}`, job.description ? `Description: ${job.description}` : '', 'MedRep Connect Pro: https://play.google.com/store/apps/details?id=in.medrepconnect.app'].filter(Boolean).join('\n')
+  const shareText = formatJobShare(job)
   return <View style={s.jobCard}>
     <View style={{ position: 'relative' }}>
     <Pressable accessibilityRole="button" accessibilityLabel={`View job details for ${job.title}`} onPress={onPress} style={({ pressed }) => [pressed && { transform: [{ scale: 0.995 }], opacity: 0.96 }]}>
@@ -885,8 +970,16 @@ const JobCard = memo(function JobCard({ job, onPress, saved = false, onToggleSav
   </View>
 })
 
-function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, }: { job: Vacancy | null; onClose: () => void; onApply: (job: Vacancy, to: string, channel: 'email'|'whatsapp', name: string) => void; onWatchAd: (job: Vacancy) => void; adBusy: boolean; onViewPlans: () => void }) {
+function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, }: { job: Vacancy | null; onClose: () => void; onApply: (job: Vacancy, to: string, channel: 'email'|'whatsapp'|'call', name: string) => void; onWatchAd: (job: Vacancy) => void; adBusy: boolean; onViewPlans: () => void }) {
   const insets = useSafeAreaInsets()
+  async function shareJobDetails(selected: Vacancy) {
+    try {
+      const { data, error } = await supabase.rpc('list_visible_jobs')
+      const current = !error && Array.isArray(data) ? (data as Vacancy[]).find((item) => item.id === selected.id) : undefined
+      const shareable = current ?? selected
+      await Share.share({ title: cleanJobTitle(shareable.title), message: formatJobShare(shareable, Boolean(current && isContactUnlocked(current))) })
+    } catch { Alert.alert('Sharing unavailable', 'Try sharing this vacancy again from your device.') }
+  }
   const unlocked = Boolean(job && isContactUnlocked(job))
   const phoneOptions = job ? [
     ...((job.cleanedPhone || job.contact) ? [{ name: job.manager || 'Hiring contact', phone: job.cleanedPhone || job.contact || '' }] : []),
@@ -899,18 +992,18 @@ function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, }: { 
   ] : []
   return <Modal visible={Boolean(job)} animationType="slide" transparent onRequestClose={onClose}>
     <View style={s.modalShade}><View style={[s.sheet,{paddingBottom:Math.max(18,insets.bottom+10)}]}>
-      <View style={s.sheetHandle} /><View style={s.sheetHeader}><Text style={s.sheetTitle} numberOfLines={2}>{job?.title}</Text>{job ? <Pressable onPress={()=>void Share.share({title:job.title,message:[`${job.title}${job.company ? ` at ${job.company}` : ''}`,`Location: ${job.location || 'Not specified'}`,`HQ: ${job.hq || 'Not specified'}`,`Salary: ${job.salary || 'Not specified'}`,`Experience: ${job.experience || 'Not specified'}`,job.description ? `Description: ${job.description}` : '', 'MedRep Connect Pro: https://play.google.com/store/apps/details?id=in.medrepconnect.app'].filter(Boolean).join('\n')})} style={s.iconButton}><Ionicons name="share-social-outline" size={18} color={C.brand}/></Pressable>:null}<Pressable onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
+      <View style={s.sheetHandle} /><View style={s.sheetHeader}><Text style={s.sheetTitle} numberOfLines={2}>{job ? cleanJobTitle(job.title) : ''}</Text>{job ? <Pressable onPress={() => { void shareJobDetails(job) }} style={s.iconButton}><Ionicons name="share-social-outline" size={18} color={C.brand}/></Pressable>:null}<Pressable onPress={onClose} style={s.iconButton}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
       {job ? <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24, gap: 14 }}>
-        <View style={s.sheetHero}><View style={s.companyMarkLarge}>{job.company ? <Text style={s.companyMarkLargeText}>{job.company.slice(0, 2).toUpperCase()}</Text> : <Ionicons name="briefcase-outline" size={20} color={C.brand} />}</View><View style={{ flex: 1 }}><Text style={s.sheetCompany}>{job.company || job.rolePosition || job.category}</Text><Text style={s.muted}>{job.location} · {job.rolePosition || job.category}</Text></View></View>
-        <View style={s.detailGrid}>{[["Posted",formatPostedDate(job.postedAt)],["Experience",job.experience],["Qualification",job.qualification],["Age limit",job.ageLimit],["Vacancies",job.vacancyCount],["Salary",job.salary],...visibleCategoryFields(job).map((field)=>[field.label,field.value])].filter(([,value])=>value).map(([label,value])=><View key={label} style={s.detailCell}><Text style={s.caption}>{String(label).toUpperCase()}</Text><Text style={s.detailValue}>{String(value)}</Text></View>)}</View>
-        {job.description?.trim()?<View style={s.descriptionCard}><Text style={s.cardTitle}>About this role</Text><Text style={s.bodyText}>{job.description}</Text></View>:null}
-        <View style={s.descriptionCard}><Text style={s.cardTitle}>Hiring contacts</Text>{!unlocked ? <><Text style={s.bodyText}>Hiring person, phone, and email are private. Unlock contact details for one hour, or use your active paid pass.</Text><View style={s.contactLine}><Text style={s.contactName}>Hiring contact</Text><Text accessibilityLabel="Contact name hidden" style={[s.contactDetail,s.blurredCompany]}>Hidden until unlocked</Text><Text accessibilityLabel="Contact number hidden" style={[s.contactDetail,s.blurredCompany]}>Phone hidden</Text><Text accessibilityLabel="Email hidden" style={[s.contactDetail,s.blurredCompany]}>Email hidden</Text></View>{job?<PrimaryButton title={adBusy?'Verifying access…':'Unlock contact details for 1 hour'} onPress={()=>onWatchAd(job)} disabled={adBusy}/>:null}<PrimaryButton title="View passes & access" onPress={onViewPlans} /></> : <>
+        <View style={s.sheetHero}><View style={s.companyMarkLarge}>{job.company ? <Text style={s.companyMarkLargeText}>{job.company.slice(0, 2).toUpperCase()}</Text> : <Ionicons name="briefcase-outline" size={20} color={C.brand} />}</View><View style={{ flex: 1 }}><Text style={s.sheetCompany}>{job.company || job.rolePosition || job.category}</Text><Text style={s.muted}>{job.location ? cleanJobField('Location', job.location) : 'Location not specified'}</Text></View></View>
+        <View style={s.detailBlock}><View style={s.detailSectionHeading}><Ionicons name="grid-outline" size={17} color={C.brand}/><Text style={s.cardTitle}>Quick overview</Text></View><View style={s.detailGrid}>{jobDetails(job).map(({label,value})=><View key={label} style={s.detailCell}><Text style={s.caption}>{label.toUpperCase()}</Text><Text style={s.detailValue}>{value}</Text></View>)}</View></View>
+        {cleanJobDescription(job)?<View style={s.descriptionCard}><View style={s.detailSectionHeading}><Ionicons name="reader-outline" size={17} color={C.brand}/><Text style={s.cardTitle}>About this role</Text></View><Text style={s.bodyText}>{cleanJobDescription(job)}</Text></View>:null}
+        <View style={s.descriptionCard}><View style={s.detailSectionHeading}><Ionicons name="people-outline" size={17} color={C.brand}/><Text style={s.cardTitle}>Hiring contacts</Text></View>{!unlocked ? <><Text style={s.bodyText}>Hiring person, phone, and email are private. Unlock contact details for one hour, or use your active paid pass.</Text><View style={s.contactLine}><Text style={s.contactName}>Hiring contact</Text><Text accessibilityLabel="Contact name hidden" style={[s.contactDetail,s.blurredCompany]}>Hidden until unlocked</Text><Text accessibilityLabel="Contact number hidden" style={[s.contactDetail,s.blurredCompany]}>Phone hidden</Text><Text accessibilityLabel="Email hidden" style={[s.contactDetail,s.blurredCompany]}>Email hidden</Text></View>{job?<PrimaryButton title={adBusy?'Verifying access…':'Unlock contact details for 1 hour'} onPress={()=>onWatchAd(job)} disabled={adBusy}/>:null}<PrimaryButton title="View passes & access" onPress={onViewPlans} /></> : <>
           {job.manager && <View style={s.contactLine}><Text style={s.contactName}>{job.manager}{job.managerDesignation ? ` · ${job.managerDesignation}` : ''}</Text>{job.contact ? <Text style={s.contactDetail}>+91 {formatMobile(job.contact)}</Text> : null}{job.managerEmail ? <Text style={s.contactDetail}>{job.managerEmail}</Text> : null}</View>}
           {job.managerAltPhone ? <View style={s.contactLine}><Text style={s.contactName}>Alternate contact</Text><Text style={s.contactDetail}>+91 {formatMobile(job.managerAltPhone)}</Text></View> : null}
           {job.hiringContacts?.map((c, index) => <View key={`${c.phone}-${index}`} style={s.contactLine}><Text style={s.contactName}>{c.name}{c.designation ? ` · ${c.designation}` : ''}</Text><Text style={s.contactDetail}>+91 {formatMobile(c.phone)}</Text>{c.email ? <Text style={s.contactDetail}>{c.email}</Text> : null}</View>)}
           {phoneOptions.length || emailOptions.length ? <Text style={s.cardTitle}>Apply now · choose a channel</Text> : null}
-          {phoneOptions.map((item,index)=>{const destination=whatsappNumber(item.phone); return destination ? <Pressable key={`${item.phone}-${index}`} onPress={()=>onApply(job,destination,'whatsapp',item.name)} style={s.applyContact}><Ionicons name="logo-whatsapp" size={19} color="#11865a"/><View style={{flex:1}}><Text style={s.applyContactTitle}>WhatsApp · {item.name}</Text><Text style={s.applyContactSub}>+91 {formatMobile(item.phone)}</Text></View><Ionicons name="open-outline" size={18} color={C.green}/></Pressable>:null})}
-          {emailOptions.map((item,index)=><Pressable key={`${item.email}-${index}`} onPress={()=>onApply(job,item.email!,'email',item.name)} style={s.applyContact}><Ionicons name="mail-outline" size={19} color={C.brand}/><View style={{flex:1}}><Text style={s.applyContactTitle}>Email · {item.name}</Text><Text style={s.applyContactSub}>{item.email}</Text></View><Ionicons name="open-outline" size={18} color={C.brand}/></Pressable>)}
+          {phoneOptions.map((item,index)=>{const destination=whatsappNumber(item.phone); return destination ? <View key={`${item.phone}-${index}`} style={s.contactOptionCard}><View style={{flex:1}}><Text style={s.contactName}>{item.name}</Text><Text style={s.applyContactSub}>+91 {formatMobile(item.phone)}</Text></View><View style={s.applyChannelRow}><Pressable accessibilityRole="button" accessibilityLabel={`WhatsApp ${item.name}`} onPress={()=>onApply(job,item.phone,'whatsapp',item.name)} style={[s.channelButton,{backgroundColor:'#e7f7ef',borderColor:'#bce9d2'}]}><Ionicons name="logo-whatsapp" size={17} color="#11865a"/><Text style={[s.channelButtonText,{color:'#11865a'}]}>WhatsApp</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={`Call ${item.name}`} onPress={()=>onApply(job,item.phone,'call',item.name)} style={[s.channelButton,{backgroundColor:C.pale,borderColor:'#c7d6ff'}]}><Ionicons name="call-outline" size={17} color={C.brand}/><Text style={[s.channelButtonText,{color:C.brand}]}>Call</Text></Pressable></View></View>:null})}
+          {emailOptions.map((item,index)=><Pressable key={`${item.email}-${index}`} accessibilityRole="button" onPress={()=>onApply(job,item.email!,'email',item.name)} style={[s.channelButton,{minHeight:48,backgroundColor:C.pale,borderColor:'#c7d6ff'}]}><Ionicons name="mail-outline" size={18} color={C.brand}/><View style={{flex:1}}><Text style={[s.channelButtonText,{color:C.brand}]}>Email · {item.name}</Text><Text style={s.applyContactSub}>{item.email}</Text></View></Pressable>)}
         </>}</View>
       </ScrollView> : null}
     </View></View>
@@ -1108,10 +1201,10 @@ function Tag({ icon,label }:{icon:keyof typeof Ionicons.glyphMap;label:string}) 
 const s = StyleSheet.create({
   app:{flex:1,backgroundColor:C.canvas}, center:{flex:1,alignItems:'center',justifyContent:'center',gap:12,backgroundColor:C.canvas}, muted:{fontSize:13,color:C.muted,lineHeight:19},
   authPage:{flex:1,backgroundColor:'#eff4ff'},authWrap:{flex:1},authScroll:{flexGrow:1,justifyContent:'center',alignItems:'center',padding:22,gap:22},authHero:{width:'100%',maxWidth:450,alignItems:'center',gap:12,paddingVertical:10},heroLogo:{width:56,height:56,borderRadius:18,backgroundColor:C.brand,alignItems:'center',justifyContent:'center',shadowColor:C.brand,shadowOpacity:.2,shadowRadius:14},heroLogoText:{fontSize:28,fontWeight:'900',color:C.white},heroTitle:{fontSize:27,lineHeight:34,fontWeight:'900',color:C.ink,textAlign:'center',maxWidth:420},heroText:{fontSize:14,lineHeight:21,color:C.muted,textAlign:'center',maxWidth:420},authCard:{width:'100%',maxWidth:450,backgroundColor:C.white,borderRadius:24,padding:20,gap:16,borderWidth:1,borderColor:C.line,shadowColor:'#18315e',shadowOpacity:.08,shadowRadius:18,elevation:2},authToggle:{flexDirection:'row',backgroundColor:'#f1f5f9',borderRadius:12,padding:4},toggleItem:{flex:1,paddingVertical:10,alignItems:'center',borderRadius:9},toggleActive:{backgroundColor:C.white,shadowColor:'#000',shadowOpacity:.08,shadowRadius:4,elevation:1},toggleText:{fontSize:13,fontWeight:'700',color:C.muted},toggleTextActive:{color:C.ink},smallCenter:{fontSize:11,color:C.muted,textAlign:'center'},authFoot:{fontSize:9,fontWeight:'800',letterSpacing:1.5,color:'#8794a9'},
-  header:{height:52,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:C.white},brandMark:{width:32,height:32,borderRadius:13,backgroundColor:C.brand,alignItems:'center',justifyContent:'center'},brandMarkText:{color:C.white,fontSize:21,fontWeight:'900'},brandName:{fontSize:15,fontWeight:'900',color:C.ink},brandSub:{fontSize:10,color:C.muted,marginTop:2},headerAction:{flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:8,paddingVertical:8,borderRadius:10,backgroundColor:C.pale},headerActionText:{fontSize:11,fontWeight:'800',color:C.brand},iconButton:{width:38,height:38,borderRadius:12,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},content:{flex:1,width:'100%',alignSelf:'center',paddingHorizontal:16,paddingTop:10},tabBar:{flexDirection:'row',justifyContent:'space-around',alignItems:'center',paddingTop:9,paddingBottom:Platform.OS==='web'?9:8,borderTopWidth:1,borderTopColor:C.line,backgroundColor:C.white},tabItem:{alignItems:'center',justifyContent:'center',gap:2,minWidth:48},tabText:{fontSize:9,fontWeight:'700',color:C.muted},tabTextActive:{color:C.brand},
+  header:{height:52,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:10,borderBottomWidth:1,borderBottomColor:C.line,backgroundColor:C.white},brandMark:{width:32,height:32,borderRadius:13,backgroundColor:C.brand,alignItems:'center',justifyContent:'center'},brandMarkText:{color:C.white,fontSize:21,fontWeight:'900'},brandName:{fontSize:15,fontWeight:'900',color:C.ink},brandSub:{fontSize:10,color:C.muted,marginTop:2},headerAction:{flexDirection:'row',alignItems:'center',gap:2,paddingHorizontal:8,paddingVertical:8,borderRadius:10,backgroundColor:C.pale},headerActionText:{fontSize:11,fontWeight:'800',color:C.brand},iconButton:{width:38,height:38,borderRadius:12,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},content:{flex:1,width:'100%',alignSelf:'center',paddingHorizontal:8,paddingTop:10},tabBar:{flexDirection:'row',justifyContent:'space-around',alignItems:'center',paddingTop:9,paddingBottom:Platform.OS==='web'?9:8,borderTopWidth:1,borderTopColor:C.line,backgroundColor:C.white},tabItem:{alignItems:'center',justifyContent:'center',gap:2,minWidth:48},tabText:{fontSize:9,fontWeight:'700',color:C.muted},tabTextActive:{color:C.brand},
   titleRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},screenTitle:{fontSize:22,fontWeight:'900',color:C.ink},screenSub:{fontSize:12,color:C.muted,marginTop:4},livePill:{paddingHorizontal:9,paddingVertical:5,backgroundColor:C.greenPale,borderRadius:20,flexDirection:'row',alignItems:'center',gap:5},liveDot:{width:6,height:6,borderRadius:4,backgroundColor:C.green},liveText:{fontSize:9,fontWeight:'900',letterSpacing:.8,color:C.green},searchBox:{height:46,paddingHorizontal:12,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:8},searchInput:{flex:1,fontSize:13,color:C.ink},filters:{gap:7,paddingVertical:12,paddingRight:10},filterChip:{flexShrink:0,borderWidth:1,borderColor:C.line,borderRadius:20,backgroundColor:C.white,paddingHorizontal:12,paddingVertical:7},filterChipActive:{backgroundColor:C.brand,borderColor:C.brand},filterText:{fontSize:11,fontWeight:'700',color:C.muted},filterTextActive:{color:C.white},
   jobCard:{backgroundColor:C.white,borderRadius:18,padding:14,borderWidth:1,borderColor:C.line,shadowColor:'#14284c',shadowOpacity:.035,shadowRadius:10,elevation:1,gap:12},jobTop:{flexDirection:'row',alignItems:'center',gap:10},companyMark:{width:40,height:40,borderRadius:14,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkText:{fontSize:14,fontWeight:'900',color:C.brand},jobTitle:{fontSize:14,fontWeight:'900',color:C.ink,lineHeight:20},companyText:{fontSize:11,color:C.muted,marginTop:3},blurredCompany:{filter:'blur(3px)'},postedDate:{fontSize:9,color:C.muted,marginTop:4},priorityBadge:{flexDirection:'row',gap:3,alignItems:'center',borderRadius:20,backgroundColor:'#fff5d9',paddingHorizontal:7,paddingVertical:4},priorityText:{fontSize:8,fontWeight:'900',color:'#946200'},chipRow:{flexDirection:'row',flexWrap:'wrap',gap:6},tag:{flexDirection:'row',alignItems:'center',gap:4,borderRadius:20,paddingHorizontal:8,paddingVertical:5,backgroundColor:'#f4f7ff'},tagText:{fontSize:10,fontWeight:'700',color:'#42516e',maxWidth:120},jobBottom:{borderTopWidth:1,borderTopColor:'#f1f5f9',paddingTop:10,flexDirection:'row',alignItems:'flex-end',justifyContent:'space-between'},caption:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#8793a8'},jobSalary:{fontSize:11,fontWeight:'800',color:C.ink,marginTop:3},viewButton:{flexDirection:'row',alignItems:'center',gap:4,padding:7},viewButtonText:{fontSize:11,fontWeight:'800',color:C.brand},
   centerCard:{flex:1,alignItems:'center',justifyContent:'center',gap:10},empty:{flex:1,alignItems:'center',justifyContent:'center',padding:30,gap:8},emptyIcon:{width:52,height:52,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},emptyTitle:{fontSize:16,fontWeight:'900',color:C.ink},textLink:{padding:8},linkText:{fontSize:12,fontWeight:'800',color:C.brand},errorCard:{alignItems:'center',gap:10,padding:20,backgroundColor:C.white,borderRadius:18,borderWidth:1,borderColor:'#fecaca'},errorTitle:{fontSize:15,fontWeight:'900',color:C.ink},primaryButton:{alignItems:'center',justifyContent:'center',paddingVertical:13,paddingHorizontal:18,backgroundColor:C.brand,borderRadius:13,marginTop:2},primaryButtonText:{fontSize:13,fontWeight:'900',color:C.white},input:{minHeight:46,borderWidth:1,borderColor:C.line,borderRadius:12,paddingHorizontal:12,paddingVertical:10,backgroundColor:C.white,color:C.ink,fontSize:13},fieldLabel:{fontSize:11,fontWeight:'800',color:'#334155'},errorText:{fontSize:12,color:C.red,lineHeight:18},
-  modalShade:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(8,20,50,.42)'},sheet:{maxHeight:'92%',width:'100%',maxWidth:760,alignSelf:'center',backgroundColor:C.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:18,paddingTop:10},sheetHandle:{width:40,height:4,borderRadius:3,backgroundColor:'#cbd5e1',alignSelf:'center',marginBottom:13},sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,paddingBottom:12,borderBottomWidth:1,borderBottomColor:C.line,marginBottom:14},sheetTitle:{flex:1,fontSize:19,fontWeight:'900',color:C.ink},sheetHero:{flexDirection:'row',alignItems:'center',gap:12},companyMarkLarge:{width:50,height:50,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkLargeText:{fontSize:16,fontWeight:'900',color:C.brand},sheetCompany:{fontSize:14,fontWeight:'900',color:C.ink,marginBottom:4},detailGrid:{flexDirection:'row',flexWrap:'wrap',gap:8},detailCell:{minWidth:'46%',flex:1,backgroundColor:C.canvas,padding:11,borderRadius:13,borderWidth:1,borderColor:C.line},detailValue:{fontSize:12,fontWeight:'700',color:C.ink,marginTop:4},descriptionCard:{padding:14,borderRadius:16,backgroundColor:C.canvas,borderWidth:1,borderColor:C.line,gap:9},cardTitle:{fontSize:14,fontWeight:'900',color:C.ink},bodyText:{fontSize:12,lineHeight:19,color:'#475569'},contactLine:{paddingVertical:9,borderTopWidth:1,borderTopColor:C.line,gap:3},contactName:{fontSize:12,fontWeight:'800',color:C.ink},contactDetail:{fontSize:12,color:C.muted},applyContact:{minHeight:55,backgroundColor:C.white,borderWidth:1,borderColor:C.line,borderRadius:13,padding:10,flexDirection:'row',alignItems:'center',gap:10,marginTop:8},applyContactTitle:{fontSize:12,fontWeight:'800',color:C.ink},applyContactSub:{fontSize:10,color:C.muted,marginTop:2},
+  modalShade:{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(8,20,50,.42)'},sheet:{maxHeight:'94%',width:'100%',maxWidth:760,alignSelf:'center',backgroundColor:C.white,borderTopLeftRadius:24,borderTopRightRadius:24,padding:16,paddingTop:10},sheetHandle:{width:40,height:4,borderRadius:3,backgroundColor:'#cbd5e1',alignSelf:'center',marginBottom:13},sheetHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,paddingBottom:12,borderBottomWidth:1,borderBottomColor:C.line,marginBottom:14},sheetTitle:{flex:1,fontSize:19,fontWeight:'900',color:C.ink},sheetHero:{flexDirection:'row',alignItems:'center',gap:12},companyMarkLarge:{width:50,height:50,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},companyMarkLargeText:{fontSize:16,fontWeight:'900',color:C.brand},sheetCompany:{fontSize:14,fontWeight:'900',color:C.ink,marginBottom:4},detailBlock:{gap:9},detailSectionHeading:{flexDirection:'row',alignItems:'center',gap:7},detailGrid:{flexDirection:'row',flexWrap:'wrap',gap:8},detailCell:{minWidth:'46%',flex:1,backgroundColor:C.canvas,padding:12,borderRadius:13,borderWidth:1,borderColor:C.line},detailValue:{fontSize:12,fontWeight:'700',color:C.ink,marginTop:4},descriptionCard:{padding:14,borderRadius:16,backgroundColor:C.canvas,borderWidth:1,borderColor:C.line,gap:9},cardTitle:{fontSize:14,fontWeight:'900',color:C.ink},bodyText:{fontSize:12,lineHeight:19,color:'#475569'},contactLine:{paddingVertical:9,borderTopWidth:1,borderTopColor:C.line,gap:3},contactName:{fontSize:12,fontWeight:'800',color:C.ink},contactDetail:{fontSize:12,color:C.muted},contactOptionCard:{padding:11,borderWidth:1,borderColor:C.line,borderRadius:14,backgroundColor:C.white,gap:9},applyChannelRow:{flexDirection:'row',gap:8},channelButton:{minHeight:42,flex:1,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7,paddingHorizontal:10,borderRadius:12,borderWidth:1},channelButtonText:{fontSize:11,fontWeight:'900'},applyContactSub:{fontSize:10,color:C.muted,marginTop:2},
   profileCard:{padding:16,borderRadius:18,backgroundColor:C.white,borderWidth:1,borderColor:C.line,alignItems:'center',gap:5},profileSection:{padding:14,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line,gap:11},sectionHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:9},entryCard:{padding:11,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fbfdff'},addButton:{minHeight:38,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,paddingHorizontal:10,borderRadius:11,borderWidth:1,borderColor:'#bfceff',backgroundColor:'#f2f6ff'},addButtonText:{fontSize:11,fontWeight:'800',color:C.brand},smallAction:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:11,borderRadius:10,backgroundColor:'#edf3ff'},smallActionText:{fontSize:11,fontWeight:'800',color:C.brand},smallDanger:{minHeight:34,alignItems:'center',justifyContent:'center',paddingHorizontal:10,borderRadius:10,backgroundColor:'#fff1f0'},smallDangerText:{fontSize:11,fontWeight:'800',color:C.red},segmentedControl:{flexDirection:'row',padding:4,borderRadius:13,backgroundColor:'#eef2ff'},segmentOption:{flex:1,minHeight:42,alignItems:'center',justifyContent:'center',borderRadius:10},segmentOptionActive:{backgroundColor:C.brand},segmentText:{fontSize:12,fontWeight:'800',color:C.muted},segmentTextActive:{color:C.white},presentBadge:{overflow:'hidden',paddingHorizontal:10,paddingVertical:6,borderRadius:16,backgroundColor:C.greenPale,color:C.green,fontSize:10,fontWeight:'900'},infoCallout:{flexDirection:'row',alignItems:'flex-start',gap:8,padding:11,borderRadius:12,backgroundColor:C.pale},totalExperienceCard:{flexDirection:'row',alignItems:'center',gap:8,padding:12,borderRadius:12,backgroundColor:C.pale},compactProfileCard:{minWidth:0,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderRadius:16,backgroundColor:C.white,borderWidth:1,borderColor:C.line},profileAvatar:{width:46,height:46,borderRadius:16,backgroundColor:C.pale,alignItems:'center',justifyContent:'center',overflow:'hidden'},resumeIcon:{width:40,height:40,borderRadius:13,backgroundColor:C.pale,alignItems:'center',justifyContent:'center'},compactAction:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:4,borderWidth:1,borderColor:C.line,borderRadius:10,paddingHorizontal:9,paddingVertical:8},compactActionText:{fontSize:10,fontWeight:'800',color:C.brand},resumeRow:{flexDirection:'row',alignItems:'center',gap:8,padding:11,borderRadius:13,backgroundColor:C.white,borderWidth:1,borderColor:C.line},iconButtonSmall:{width:34,height:34,borderRadius:10,backgroundColor:'#f8fafc',alignItems:'center',justifyContent:'center'},profileName:{fontSize:14,fontWeight:'900',color:C.ink},signOut:{minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7},signOutText:{fontSize:12,fontWeight:'800',color:C.red},planNote:{flexDirection:'row',alignItems:'flex-start',gap:10,padding:13,backgroundColor:C.greenPale,borderRadius:15},singleUnlock:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,padding:15,borderRadius:16,backgroundColor:C.pale,borderWidth:1,borderColor:'#cad8ff'},singleUnlockTitle:{fontSize:13,fontWeight:'900',color:C.ink},singleUnlockSub:{flex:1,fontSize:10,color:C.muted},planCard:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planCardMobile:{width:'100%',minWidth:0,alignItems:'flex-start',gap:11,padding:14,backgroundColor:C.white,borderRadius:16,borderWidth:1,borderColor:C.line},planHeadingRow:{width:'100%',minWidth:0,flexDirection:'row',alignItems:'flex-start',justifyContent:'space-between',gap:8},planTitle:{fontSize:14,fontWeight:'900',color:C.ink},planDesc:{fontSize:10,color:C.muted,marginTop:4},planPrice:{fontSize:19,fontWeight:'900',color:C.ink},planDuration:{fontSize:10,color:C.muted},outlineButton:{borderWidth:1,borderColor:C.brand,borderRadius:11,paddingHorizontal:12,paddingVertical:8},outlineText:{fontSize:11,fontWeight:'800',color:C.brand},infoHero:{alignItems:'center',padding:18,borderRadius:18,backgroundColor:C.pale,gap:8},infoItem:{padding:13,borderRadius:14,backgroundColor:C.white,borderWidth:1,borderColor:C.line,flexDirection:'row',alignItems:'center',gap:9}
 })
