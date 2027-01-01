@@ -16,5 +16,8 @@ assert.match(web, /aria-label=\{`Filter category \$\{item\}`\}/, 'web category c
 assert.match(native, /value\.hq\.includes\(/, 'Expo HQ choices are independently selectable')
 assert.match(native, /split\(\/\\r\?\\n\//, 'Expo derives separate HQ checkbox values from multiline HQ entries')
 assert.match(native, /value\.category\.includes\(/, 'Expo category choices are independently selectable')
+assert.match(native, /function FilterAccordion\(/, 'Expo filter sections use a reusable collapsible heading component')
+for (const title of ['Category', 'Location', 'HQ / Headquarter', 'Experience level', 'Job type']) assert.ok(native.includes(`title="${title}"`), `Expo ${title} section is collapsible`)
+assert.match(native, /accessibilityState=\{\{ expanded \}\}/, 'collapsible filter sections expose their expanded state accessibly')
 assert.ok(!/Job type · select any/.test(web + native), 'job-type filter no longer includes the select-any prompt')
 console.log('job filters: multi-select HQ, category, and job-type checkbox controls on web and Expo passed')
