@@ -31,6 +31,11 @@ assert.equal(ADMOB_REWARDED_AD_UNIT_ID, 'ca-app-pub-3694622521401615/4112078274'
  * the app's ad serving, and the failure shows up in AdMob, not in the app — so
  * pin it against the app ID here instead of finding out from a report.
  */
+const expoAds = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
+assert.match(expoAds, /onAdLoaded=/, 'Expo banner confirms a loaded ad instead of showing only an empty reserved slot')
+assert.match(expoAds, /onAdFailedToLoad=\{\(error\) => retryAfterFailure/, 'Expo banner surfaces SDK/no-fill errors and schedules a retry')
+assert.match(expoAds, /setRequestKey\(\(key\) => key \+ 1\)/, 'Expo banner retries later after temporary no-fill or consent initialization failure')
+assert.match(expoAds, /console\.warn\('\[AdMob\]/, 'Expo ad initialization failures are logged for diagnosis')
 const appAdsTxt = await readFile(new URL('../public/app-ads.txt', import.meta.url), 'utf8')
 const publisherId = ADMOB_APP_ID.split('~')[0].replace('ca-app-pub-', '')
 const records = appAdsTxt
