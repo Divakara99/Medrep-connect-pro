@@ -33,8 +33,9 @@ assert.equal(ADMOB_REWARDED_AD_UNIT_ID, 'ca-app-pub-3694622521401615/4112078274'
  */
 const expoAds = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
 assert.match(expoAds, /onAdLoaded=/, 'Expo banner confirms a loaded ad instead of showing only an empty reserved slot')
-assert.match(expoAds, /onAdFailedToLoad=\{\(error\) => retryAfterFailure/, 'Expo banner surfaces SDK/no-fill errors and schedules a retry')
+assert.match(expoAds, /onAdFailedToLoad=\{retryAfterFailure\}/, 'Expo banner surfaces SDK/no-fill errors and schedules a retry')
 assert.match(expoAds, /setRequestKey\(\(key\) => key \+ 1\)/, 'Expo banner retries later after temporary no-fill or consent initialization failure')
+assert.match(expoAds, /AdsConsent\.getConsentInfo\(\)/, 'cached valid consent can still authorize a banner if a UMP refresh fails')
 assert.match(expoAds, /console\.warn\('\[AdMob\]/, 'Expo ad initialization failures are logged for diagnosis')
 const appAdsTxt = await readFile(new URL('../public/app-ads.txt', import.meta.url), 'utf8')
 const publisherId = ADMOB_APP_ID.split('~')[0].replace('ca-app-pub-', '')

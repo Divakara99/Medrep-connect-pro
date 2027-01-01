@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import MobileAds, { AdsConsent, BannerAd, BannerAdSize, RewardedAd, RewardedAdEventType, AdEventType } from 'react-native-google-mobile-ads'
 
 export const AD_BANNER_UNIT = 'ca-app-pub-3694622521401615/2527533866'
@@ -9,16 +9,30 @@ let consentInit: Promise<boolean> | null = null
 async function prepareAds(): Promise<boolean> {
   if (!consentInit) {
     const attempt = (async () => {
+      let info: Awaited<ReturnType<typeof AdsConsent.getConsentInfo>>
       try {
-        const info = await AdsConsent.gatherConsent()
-        if (!info.canRequestAds) {
-          console.warn('[AdMob] Consent state does not currently allow ad requests.')
+        info = await AdsConsent.gatherConsent()
+      } catch (consentError) {
+        // UMP info updates can fail transiently even when the user already has
+        // a valid consent choice cached on-device. Fall back only to that
+        // cached status; never request ads unless UMP says they are allowed.
+        console.warn('[AdMob] Consent refresh failed; checking cached consent:', consentError)
+        try { info = await AdsConsent.getConsentInfo() }
+        catch (cachedConsentError) {
+          console.warn('[AdMob] Cached consent could not be read:', cachedConsentError)
           return false
         }
-        await MobileAds().initialize()
+      }
+      if (!info.canRequestAds) {
+        console.warn(`[AdMob] Consent currently blocks ad requests (status: ${info.status}).`)
+        return false
+      }
+      try {
+        const initialization = await MobileAds().initialize()
+        console.info('[AdMob] SDK initialized; adapter states:', initialization)
         return true
       } catch (error) {
-        console.warn('[AdMob] Consent or SDK initialization failed:', error)
+        console.warn('[AdMob] SDK initialization failed:', error)
         return false
       }
     })()
@@ -49,8 +63,8 @@ export function NativeContentAds({ enabled }: { enabled: boolean }) {
       retryTimer.current = null
     }
   }, [enabled, requestKey])
-  function retryAfterFailure(message: string) {
-    console.warn(`[AdMob] Banner request failed: ${message}`)
+  function retryAfterFailure(error: Error & { code?: string; domain?: string; reason?: string; phase?: string; responseInfo?: unknown }) {
+    console.warn('[AdMob] Banner request failed:', { message: error.message, code: error.code, domain: error.domain, reason: error.reason, phase: error.phase, responseInfo: error.responseInfo })
     if (retryTimer.current) clearTimeout(retryTimer.current)
     // Retry a no-fill/transient error later, without rapidly hammering AdMob.
     retryTimer.current = setTimeout(() => setRequestKey((key) => key + 1), 60_000)
@@ -60,7 +74,7 @@ export function NativeContentAds({ enabled }: { enabled: boolean }) {
   // be clipped by the bottom navigation. AdMob dashboard controls normal
   // refresh after an impression; transient failures are retried after 60 sec.
   return <View style={{ height: 56, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={() => { if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={(error) => retryAfterFailure(`${error.message}${error.code ? ` (code ${error.code})` : ''}`)} /> : null}
+    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={() => { if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
   </View>
 }
 
