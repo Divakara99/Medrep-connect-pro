@@ -48,6 +48,7 @@ async function prepareAds(): Promise<boolean> {
 
 export function NativeContentAds({ enabled }: { enabled: boolean }) {
   const [ready, setReady] = useState(false)
+  const [bannerHeight, setBannerHeight] = useState(56)
   const [requestKey, setRequestKey] = useState(0)
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
@@ -70,11 +71,11 @@ export function NativeContentAds({ enabled }: { enabled: boolean }) {
     retryTimer.current = setTimeout(() => setRequestKey((key) => key + 1), 60_000)
   }
   if (!enabled) return null
-  // Use the fixed 50dp mobile banner in a 56dp reserved slot so it cannot
-  // be clipped by the bottom navigation. AdMob dashboard controls normal
-  // refresh after an impression; transient failures are retried after 60 sec.
-  return <View style={{ height: 56, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={() => { if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
+  // An anchored adaptive banner requests a device-width fit. Resize the slot
+  // from the actual loaded dimensions so larger adaptive creatives are never
+  // clipped by the bottom navigation or safe area.
+  return <View style={{ height: bannerHeight, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
+    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.LARGE_ANCHORED_ADAPTIVE_BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={({ height, responseInfo }) => { setBannerHeight(Math.max(56, height + 6)); console.info('[AdMob] Banner loaded:', { height, responseId: responseInfo?.responseId }); if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
   </View>
 }
 

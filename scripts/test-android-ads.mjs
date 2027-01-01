@@ -32,6 +32,8 @@ assert.equal(ADMOB_REWARDED_AD_UNIT_ID, 'ca-app-pub-3694622521401615/4112078274'
  * pin it against the app ID here instead of finding out from a report.
  */
 const expoAds = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
+assert.match(expoAds, /BannerAdSize\.LARGE_ANCHORED_ADAPTIVE_BANNER/, 'Expo uses adaptive banner inventory')
+assert.match(expoAds, /setBannerHeight\(Math\.max\(56, height \+ 6\)\)/, 'the reserved slot grows to the exact loaded ad height without clipping')
 assert.match(expoAds, /onAdLoaded=/, 'Expo banner confirms a loaded ad instead of showing only an empty reserved slot')
 assert.match(expoAds, /onAdFailedToLoad=\{retryAfterFailure\}/, 'Expo banner surfaces SDK/no-fill errors and schedules a retry')
 assert.match(expoAds, /setRequestKey\(\(key\) => key \+ 1\)/, 'Expo banner retries later after temporary no-fill or consent initialization failure')
