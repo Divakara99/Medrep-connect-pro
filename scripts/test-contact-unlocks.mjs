@@ -9,6 +9,7 @@ const legal = await readFile(new URL('../expo-app/src/LegalPage.native.tsx', imp
 const hiringCard = await readFile(new URL('../expo-app/src/HiringContactCard.tsx', import.meta.url), 'utf8')
 const client = await readFile(new URL('../expo-app/src/supabase.ts', import.meta.url), 'utf8')
 const ads = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
+const nativeCheckout = await readFile(new URL('../expo-app/src/PlanCheckout.native.tsx', import.meta.url), 'utf8')
 const expoPackage = JSON.parse(await readFile(new URL('../expo-app/package.json', import.meta.url), 'utf8'))
 
 assert.match(migration, /ALTER COLUMN expires_at SET DEFAULT \(now\(\) \+ interval '1 hour'\)/)
@@ -73,6 +74,10 @@ assert.match(app, /Location: \$\{job\.location/)
 assert.match(app, /Salary: \$\{job\.salary/)
 assert.match(app, /Experience: \$\{job\.experience/)
 assert.match(ads, /useState\(56\)/, 'banner reserves a minimal slot before the adaptive creative reports its height')
+assert.match(nativeCheckout, /if \(ANDROID_BILLING_CHANNEL === 'google_play'\) return <GooglePlayPlanCheckout/, 'Play-distributed builds use Google Play Billing only')
+assert.match(nativeCheckout, /<RazorpayPlanCheckout \{\.\.\.props\} \/>[\s\S]*?<GooglePlayPlanCheckout \{\.\.\.props\} \/>/, 'sideload/test plan cards offer both Razorpay and Google Play checkout')
+assert.match(nativeCheckout, /Buy with Razorpay/)
+assert.match(nativeCheckout, /Buy with Google Play/)
 assert.doesNotMatch(app, /Watch video to reveal company name|company name only/)
 
 console.log('contact unlocks: public company, SSV-only one-hour contacts, paid bypass, server-checked application access, Supabase-only Expo state, attribution, and compact Applied banner — passed')

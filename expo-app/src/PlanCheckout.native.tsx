@@ -9,13 +9,22 @@ type CheckoutProps = { plan: Plan; userId: string; onActivated: () => void }
 const ANDROID_BILLING_CHANNEL = process.env.EXPO_PUBLIC_ANDROID_BILLING_CHANNEL ?? 'razorpay'
 
 export default function PlanCheckout(props: CheckoutProps) {
-  // CI-generated/sideload builds are not installed or signed through Play and
-  // cannot launch Play Billing. They use the same server-priced Razorpay order
-  // and signature-verification APIs already used by this app for job unlocks.
-  // A Play-distributed build must explicitly set the channel to google_play.
-  return ANDROID_BILLING_CHANNEL === 'google_play'
-    ? <GooglePlayPlanCheckout {...props} />
-    : <RazorpayPlanCheckout {...props} />
+  // Keep Google Play as the only purchase channel in Play-distributed builds.
+  // Sideload/test builds can offer both channels; Play Billing is enabled only
+  // when Google recognizes the installation/account as eligible for the app.
+  if (ANDROID_BILLING_CHANNEL === 'google_play') return <GooglePlayPlanCheckout {...props} />
+  return <View style={{ gap: 12 }}>
+    <Text style={{ color: '#334155', fontSize: 12, fontWeight: '800' }}>Choose a payment method</Text>
+    <View style={{ gap: 6, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' }}>
+      <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Razorpay</Text>
+      <RazorpayPlanCheckout {...props} />
+    </View>
+    <View style={{ gap: 6, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' }}>
+      <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Google Play</Text>
+      <Text style={{ color: '#64748b', fontSize: 10 }}>Requires an eligible installation from Google Play.</Text>
+      <GooglePlayPlanCheckout {...props} />
+    </View>
+  </View>
 }
 
 function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
@@ -72,7 +81,7 @@ function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
   return <View style={{ gap: 6 }}>
     <Text style={{ color: '#64748b', fontSize: 11 }}>Secure checkout · Razorpay</Text>
     <Pressable disabled={busy} onPress={() => void buy()} style={{ alignSelf: 'flex-start', borderRadius: 11, backgroundColor: '#1D4ED8', paddingHorizontal: 15, paddingVertical: 11, opacity: busy ? 0.6 : 1 }}>
-      {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 13 }}>Buy pass securely</Text>}
+      {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 13 }}>Buy with Razorpay</Text>}
     </Pressable>
   </View>
 }
@@ -89,12 +98,11 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
     const token = purchase.purchaseToken
     const productId = purchase.productId
     const transactionId = purchase.id || token || productId
-    if (!token || !transactionId || handled.current.has(transactionId)) return
+    const matchingPlan = plan.play_product_id === productId ? plan : null
+    if (!matchingPlan || !token || !transactionId || handled.current.has(transactionId)) return
     handled.current.add(transactionId)
     setBusy(true)
     try {
-      const matchingPlan = plan.play_product_id === productId ? plan : null
-      if (!matchingPlan) throw new Error('This Google Play purchase does not match the selected pass.')
       const { data, error } = await supabase.functions.invoke('verify-google-play-purchase', {
         body: { planId: matchingPlan.id, productId, purchaseToken: token, orderId: purchase.id },
       })
@@ -194,7 +202,7 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
     {storeError ? <View style={{ width: '100%', gap: 4 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 11 }}>{storeError}</Text><Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 11 }}>Retry Google Play product fetch</Text></Pressable></View> : null}
     {!connected && Platform.OS === 'android' ? <Text style={{ width: '100%', color: '#64748b', fontSize: 11 }}>Connecting to Google Play…</Text> : null}
     <Pressable disabled={busy || productsLoading || Boolean(storeError) || !product} onPress={() => void buy()} style={{ borderRadius: 11, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 13, paddingVertical: 9, opacity: busy || productsLoading || Boolean(storeError) || !product ? 0.55 : 1 }}>
-      <Text style={{ color: '#1748dc', fontWeight: '800', fontSize: 12 }}>{busy ? 'Verifying…' : `Choose pass${storePrice ? ` · ${storePrice}` : ''}`}</Text>
+      <Text style={{ color: '#1748dc', fontWeight: '800', fontSize: 12 }}>{busy ? 'Verifying…' : `Buy with Google Play${storePrice ? ` · ${storePrice}` : ''}`}</Text>
     </Pressable>
     <Pressable accessibilityLabel="Restore Google Play purchases" disabled={busy} onPress={() => void restore()} style={{ padding: 8 }}>
       <Text style={{ color: '#64748b', fontSize: 11, fontWeight: '700' }}>Restore</Text>
