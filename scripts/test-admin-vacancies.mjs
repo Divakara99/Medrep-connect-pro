@@ -10,6 +10,13 @@ import { generateVacancyDescriptionDraft, findConfidentialContact } from '../src
  */
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
+const mobileAdmin = await read('expo-app/AdminPortal.native.tsx')
+const mobileAdminFunction = await read('supabase/functions/admin-mobile-console/index.ts')
+assert.match(mobileAdmin, /maxHeight: 52[\s\S]*height: 52[\s\S]*alignItems: 'center'/, 'mobile admin tabs stay compact instead of stretching vertically')
+assert.match(mobileAdmin, /padding: 11, gap: 4, flexBasis: '47%'/, 'mobile overview statistic cards use compact spacing')
+assert.match(mobileAdmin, /getReadableError\(cause, 'Admin dashboard could not be refreshed\.'/, 'mobile admin surfaces server-provided Edge Function error details')
+assert.match(mobileAdminFunction, /function requireAdmin[\s\S]*admin_mfa_required[\s\S]*signedAal2/, 'admin console data is gated by admin role and configured MFA')
+assert.match(mobileAdminFunction, /action !== 'overview' && action !== 'users'/, 'the admin service accepts only explicit dashboard actions')
 
 const generatedDescription = generateVacancyDescriptionDraft({
   title: 'Territory Sales Executive', rolePosition: 'Key Account Manager', category: 'Field',

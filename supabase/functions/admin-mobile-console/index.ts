@@ -1,21 +1,68 @@
-import { authenticate, isResponse, isAdminAllowed } from '../_shared/supabase.ts'
-import { jsonResponse, optionsResponse, readJson } from '../_shared/http.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  })
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 function text(value: unknown): string { return typeof value === 'string' ? value : '' }
+function signedAal2(token: string, userId: string): boolean {
+  try {
+    const encoded = token.split('.')[1]
+    if (!encoded) return false
+    const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as Record<string, unknown>
+    return claims.sub === userId && claims.aal === 'aal2'
+  } catch { return false }
+}
 
-async function allAuthUsers(client: any) {
+async function requireAdmin(request: Request) {
+  const token = request.headers.get('Authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]
+  if (!token) return { error: jsonResponse({ error: 'A signed-in administrator session is required.' }, 401) } as const
+
+  const url = Deno.env.get('SUPABASE_URL')
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY')
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !anonKey || !serviceKey) return { error: jsonResponse({ error: 'The secure admin service is not configured.' }, 503) } as const
+
+  const authClient = createClient(url, anonKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  })
+  const { data: { user }, error: authError } = await authClient.auth.getUser(token)
+  if (authError || !user) return { error: jsonResponse({ error: 'Your session is invalid or expired. Please sign in again.' }, 401) } as const
+  const isAdmin = user.app_metadata?.role === 'admin' || user.app_metadata?.is_admin === true || user.app_metadata?.is_admin === 'true'
+  if (!isAdmin) return { error: jsonResponse({ error: 'Administrator access is required.' }, 403) } as const
+
+  const admin = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
+  const { data: mfaRequired, error: mfaError } = await admin.rpc('admin_mfa_required')
+  if ((mfaError || mfaRequired !== false) && !signedAal2(token, user.id)) {
+    return { error: jsonResponse({ error: 'Complete the administrator authenticator check, then retry.' }, 403) } as const
+  }
+  return { admin, user } as const
+}
+
+async function allAuthUsers(admin: any) {
   const users: any[] = []
   for (let page = 1; page <= 100; page += 1) {
-    const { data, error } = await client.auth.admin.listUsers({ page, perPage: 1000 })
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 })
     if (error) throw error
     const batch = data?.users ?? []
     users.push(...batch)
     if (batch.length < 1000) return users
   }
-  throw new Error('The user directory is too large to load in one request. Narrow the requested page size.')
+  throw new Error('The user directory is too large to load in one request.')
 }
 
 async function loadUsers(admin: any) {
@@ -60,11 +107,6 @@ async function loadUsers(admin: any) {
     const workStatus = text(profile.workStatus) || (experience.length ? 'experienced' : 'fresher')
     const expiry = text(account.subscribed_until)
     const subscribed = Boolean(expiry && Date.parse(expiry) > now)
-    const address = text(profile.address)
-    const city = text(profile.city)
-    const state = text(profile.state)
-    const pinCode = text(profile.pinCode) || text(profile.pincode) || text(profile.postalCode)
-    const hq = text(profile.currentHq) || text(profile.preferredHq)
     return {
       id: authUser.id,
       name: text(account.name) || text(profile.full_name) || text(authUser.user_metadata?.full_name) || text(authUser.user_metadata?.name) || (authUser.email ?? '').split('@')[0] || 'User',
@@ -74,11 +116,11 @@ async function loadUsers(admin: any) {
       isBlocked: account.is_blocked === true,
       blockedReason: text(account.blocked_reason),
       blockedAt: text(account.blocked_at),
-      address,
-      city,
-      state,
-      pinCode,
-      hq,
+      address: text(profile.address),
+      city: text(profile.city),
+      state: text(profile.state),
+      pinCode: text(profile.pinCode) || text(profile.pincode) || text(profile.postalCode),
+      hq: text(profile.currentHq) || text(profile.preferredHq),
       workStatus: workStatus.toLowerCase().includes('fresh') ? 'Fresher' : 'Experienced',
       education,
       experienceCount: experience.length,
@@ -93,31 +135,30 @@ async function loadUsers(admin: any) {
 }
 
 Deno.serve(async (request: Request) => {
-  if (request.method === 'OPTIONS') return optionsResponse()
+  if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed.' }, 405)
-  const context = await authenticate(request)
-  if (isResponse(context)) return context
-  if (!await isAdminAllowed(context.adminClient, context.user.app_metadata, context.aal2)) {
-    return jsonResponse({ error: 'Administrator access with the configured authenticator requirement is required.' }, 403)
-  }
-  const body = await readJson(request)
-  const action = text(body?.action)
   try {
-    const admin = context.adminClient as any
-    const users = await loadUsers(admin)
+    const context = await requireAdmin(request)
+    if ('error' in context) return context.error
+    let body: Record<string, unknown> = {}
+    try {
+      const value: unknown = await request.json()
+      if (value && typeof value === 'object' && !Array.isArray(value)) body = value as Record<string, unknown>
+    } catch { return jsonResponse({ error: 'A valid JSON action is required.' }, 400) }
+    const action = text(body.action)
+    if (action !== 'overview' && action !== 'users') return jsonResponse({ error: 'Unsupported admin console action.' }, 400)
+
+    const users = await loadUsers(context.admin)
     if (action === 'users') return jsonResponse({ users })
-    if (action !== 'overview') return jsonResponse({ error: 'Unsupported admin console action.' }, 400)
-    const now = new Date().toISOString()
     const [vacanciesResult, plansResult, ticketsResult, deletesResult] = await Promise.all([
-      admin.from('vacancies').select('id,status,expires_at,data', { count: 'exact' }),
-      admin.from('billing_plans').select('id,active', { count: 'exact' }),
-      admin.from('support_requests').select('id,status', { count: 'exact' }).neq('status', 'resolved'),
-      admin.from('account_delete_requests').select('id,status', { count: 'exact' }).eq('status', 'pending'),
+      context.admin.from('vacancies').select('id,status,expires_at,data', { count: 'exact' }),
+      context.admin.from('billing_plans').select('id,active', { count: 'exact' }),
+      context.admin.from('support_requests').select('id,status', { count: 'exact' }).neq('status', 'resolved'),
+      context.admin.from('account_delete_requests').select('id,status', { count: 'exact' }).eq('status', 'pending'),
     ])
     for (const result of [vacanciesResult, plansResult, ticketsResult, deletesResult]) if (result.error) throw result.error
-    const vacancyRows = vacanciesResult.data ?? []
-    const vacancies = { active: 0, onHold: 0, expired: 0, total: vacancyRows.length }
-    for (const row of vacancyRows) {
+    const vacancies = { active: 0, onHold: 0, expired: 0, total: vacanciesResult.count ?? 0 }
+    for (const row of vacanciesResult.data ?? []) {
       if (row.data?.deleted === true || row.data?.deleted === 'true') continue
       if (row.status === 'on_hold') vacancies.onHold += 1
       else if (row.status === 'expired' || (row.expires_at && Date.parse(row.expires_at) <= Date.now())) vacancies.expired += 1
@@ -134,7 +175,7 @@ Deno.serve(async (request: Request) => {
         openTickets: ticketsResult.count ?? 0,
         pendingDeleteRequests: deletesResult.count ?? 0,
       },
-      refreshedAt: now,
+      refreshedAt: new Date().toISOString(),
     })
   } catch (error) {
     console.error('Admin mobile console read failed:', error instanceof Error ? error.message : error)

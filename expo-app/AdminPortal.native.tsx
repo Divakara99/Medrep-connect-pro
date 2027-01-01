@@ -135,6 +135,20 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const [vacancyOptionalOpen, setVacancyOptionalOpen] = useState(false)
   const [vacancyCategoryOpen, setVacancyCategoryOpen] = useState(false)
 
+  async function getReadableError(cause: unknown, fallback: string): Promise<string> {
+    if (cause && typeof cause === 'object') {
+      const context = (cause as { context?: unknown }).context
+      if (context && typeof context === 'object' && 'clone' in context && typeof context.clone === 'function') {
+        try {
+          const payload = await (context as Response).clone().json() as { error?: unknown; message?: unknown }
+          if (typeof payload.error === 'string' && payload.error.trim()) return payload.error
+          if (typeof payload.message === 'string' && payload.message.trim()) return payload.message
+        } catch { /* Keep the SDK message below when the response is not JSON. */ }
+      }
+    }
+    return cause instanceof Error ? cause.message : fallback
+  }
+
   const reload = useCallback(async () => {
     setLoading(true); setError(''); setNotice('')
     try {
@@ -160,7 +174,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       setPlans(Array.isArray(planResult.data) ? planResult.data as ConsolePlan[] : [])
       setTickets(Array.isArray(ticketResult.data) ? ticketResult.data as ConsoleTicket[] : [])
       setDeleteRequests(Array.isArray(deleteResult.data) ? deleteResult.data as DeleteRequest[] : [])
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Admin dashboard could not be refreshed.') }
+    } catch (cause) { setError(await getReadableError(cause, 'Admin dashboard could not be refreshed.')) }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void reload() }, [reload])
@@ -168,7 +182,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   async function run(labelText: string, action: () => any, successText: string) {
     setBusy(true); setError(''); setNotice('')
     try { const result = await action(); if (result?.error) throw result.error; await reload(); setNotice(successText) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : `${labelText} failed.`) }
+    catch (cause) { setError(await getReadableError(cause, `${labelText} failed.`)) }
     finally { setBusy(false) }
   }
   function confirmDanger(title: string, message: string, action: () => void) {
@@ -271,9 +285,9 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   }
 
   const tabs: ConsoleTab[] = ['Overview', 'Users', 'Vacancies', 'Plans', 'Tickets', 'Delete Requests']
-  const nav = <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>{tabs.map((item) => <Pressable key={item} onPress={() => { setTab(item); setQuery('') }} style={{ borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9, backgroundColor: tab === item ? blue : '#eaf0ff' }}><Text style={{ color: tab === item ? '#fff' : blue, fontWeight: '800', fontSize: 12 }}>{item}{item === 'Delete Requests' && deleteRequests.length ? ` · ${deleteRequests.length}` : ''}</Text></Pressable>)}</ScrollView>
+  const nav = <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0, maxHeight: 52 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ height: 52, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, gap: 8 }}>{tabs.map((item) => <Pressable key={item} onPress={() => { setTab(item); setQuery('') }} style={{ minHeight: 38, justifyContent: 'center', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 7, backgroundColor: tab === item ? blue : '#eaf0ff' }}><Text style={{ color: tab === item ? '#fff' : blue, fontWeight: '800', fontSize: 12 }}>{item}{item === 'Delete Requests' && deleteRequests.length ? ` · ${deleteRequests.length}` : ''}</Text></Pressable>)}</ScrollView>
   const searchBox = <TextInput value={query} onChangeText={setQuery} placeholder="Search" placeholderTextColor="#94a3b8" style={inputStyle} />
-  const statCard = (title: string, value: string | number, detail?: string) => <View key={title} style={[card, { flexBasis: '47%', flexGrow: 1 }]}><Text style={small}>{title}</Text><Text style={{ ...heading, fontSize: 22, color: blue }}>{value}</Text>{detail ? <Text style={small}>{detail}</Text> : null}</View>
+  const statCard = (title: string, value: string | number, detail?: string) => <View key={title} style={[card, { padding: 11, gap: 4, flexBasis: '47%', flexGrow: 1 }]}><Text style={small}>{title}</Text><Text style={{ ...heading, fontSize: 20, color: blue }}>{value}</Text>{detail ? <Text style={small}>{detail}</Text> : null}</View>
   const draftCategory: VacancyCategory = isVacancyCategory(String(vacancyDraft?.data?.category ?? '')) ? String(vacancyDraft?.data?.category) as VacancyCategory : VACANCY_CATEGORIES[0]
   const draftConfig = CATEGORY_FIELDS[draftCategory]
   const draftUniversalKeys = new Set([...UNIVERSAL_REQUIRED, ...UNIVERSAL_OPTIONAL].map((field) => field.key))
