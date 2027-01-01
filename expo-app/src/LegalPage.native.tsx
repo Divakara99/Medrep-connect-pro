@@ -21,10 +21,10 @@ const privacySections: Section[] = [
   ] },
   { title: '4. Phone and email in job applications', paragraphs: [
     'When you choose WhatsApp, call or email for a vacancy, the app opens the corresponding app on your device. WhatsApp and email messages are prefilled for you to review; you choose whether to send them. A call opens your phone dialer. A completed email or WhatsApp application message may include the profile details shown in the composer and is sent directly to that vacancy’s hiring contact by your device.',
-    'Hiring contact details are returned by our server only when your paid pass is active or that job has a current one-hour contact unlock. Your phone number and email are not included in public job shares.',
+    'Hiring contact details are returned by our server only when your paid pass is active or that job has a server-authorized contact unlock. Your phone number and email are not included in public job shares.',
   ] },
   { title: '5. Advertising and AdMob', paragraphs: [
-    'The Android app may show Google AdMob banner ads and optional rewarded videos. Rewarded videos are used to request a one-hour contact unlock; access is granted only after Google’s server-side reward verification. The website does not show these mobile ads.',
+    'The Android app may show Google AdMob banner ads and optional rewarded videos. Rewarded videos are used to request contact access; access is granted only after Google’s server-side reward verification. The website does not show these mobile ads.',
     'The app requests non-personalized ads. Google AdMob may process advertising identifiers, ad interactions, diagnostics and approximate network location to serve and measure ads, subject to Google’s policies and consent requirements. See Google’s privacy information at policies.google.com/privacy and policies.google.com/technologies/partner-sites.',
   ] },
   { title: '6. Service providers and sharing', paragraphs: [
@@ -33,7 +33,7 @@ const privacySections: Section[] = [
   ] },
   { title: '7. Security and retention', paragraphs: [
     'We use authenticated access controls, row-level database policies, private storage and encrypted network connections to protect information. No online service can guarantee absolute security; protect your password and device.',
-    'Resumes are stored privately and are scheduled for automatic deletion 30 days after upload. Signed resume links expire after one hour. Application, support and payment records are retained as needed to provide the service, resolve disputes and meet legal or accounting requirements.',
+    'Resumes are stored privately and are scheduled for automatic deletion 30 days after upload. Signed resume links are access-controlled and should only be shared with the intended recruiter. Application, support and payment records are retained as needed to provide the service, resolve disputes and meet legal or accounting requirements.',
   ] },
   { title: '8. Your choices and rights', paragraphs: [
     'You can review and update profile information in Account → Profile, remove saved jobs, and request account/data deletion from Support. You may also contact us to request access to, correction of or deletion of personal information, subject to records we must retain by law or for legitimate security and accounting purposes.',
@@ -61,12 +61,12 @@ const termsSections: Section[] = [
     'Candidates and hiring contacts communicate directly through WhatsApp, the phone dialer or email on their own devices. MedRep Connect Pro does not negotiate employment terms, make hiring decisions or guarantee that a message is delivered or answered.',
   ] },
   { title: '4. Contact access and passes', paragraphs: [
-    'Company names are public vacancy information. Hiring-person names, phone numbers and email addresses are private and are returned only when the server confirms an active paid pass or a current one-hour contact unlock. A rewarded video unlock is granted only after server-side verification of completion. Do not copy, redistribute or misuse private contact information.',
+    'Company names are public vacancy information. Hiring-person names, phone numbers and email addresses are private and are returned only when the server confirms an active paid pass or a current authorized contact unlock. A rewarded video unlock is granted only after server-side verification of completion. Do not copy, redistribute or misuse private contact information.',
     'Paid passes are one-time purchases for the duration and price shown in the app. Access begins after server verification and does not renew automatically unless a checkout explicitly says otherwise. Purchases and refunds are also subject to the applicable Google Play or Razorpay terms and law.',
   ] },
   { title: '5. Applying and your information', paragraphs: [
     'You are responsible for checking each prefilled WhatsApp or email message before sending it and for the information you choose to share. A phone call is initiated by your device. Do not send false, abusive, unlawful or unsolicited bulk messages.',
-    'Application history records the selected job and communication channel. Resume links are private and time-limited; do not forward a link to someone who should not access the file.',
+    'Application history records the selected job and communication channel. Resume links are private and access-controlled; do not forward a link to someone who should not access the file.',
   ] },
   { title: '6. User responsibilities and prohibited conduct', paragraphs: [
     'Do not post fabricated or misleading vacancies, collect contact details for spam, harass candidates or recruiters, scrape or resell listings, bypass access controls, access another user’s account or data, interfere with the app, or upload malicious or unlawful material.',

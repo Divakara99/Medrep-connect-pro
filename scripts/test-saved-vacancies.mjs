@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
-const [sql, webData, nativeData, webCard, nativeApp, jobDetail, savedScreen, accountHub] = await Promise.all([
+const [sql, webData, nativeData, webCard, nativeApp, hiringContactCard, jobDetail, savedScreen, accountHub] = await Promise.all([
   read('supabase/saved_vacancies.sql'),
   read('src/data/savedVacancies.ts'),
   read('expo-app/src/savedVacancies.ts'),
   read('src/components/JobCard.tsx'),
   read('expo-app/App.tsx'),
+  read('expo-app/src/HiringContactCard.tsx'),
   read('src/components/JobDetail.tsx'),
   read('src/screens/SavedJobsScreen.tsx'),
   read('expo-app/src/AccountHub.native.tsx'),
@@ -35,9 +36,9 @@ assert.match(nativeApp, /\*Company:\* \$\{job\.company\.trim\(\)\}/, 'Expo share
 assert.match(nativeApp, /\*HQ \/ Area:\* /, 'Expo share includes HQ / area')
 assert.match(nativeApp, /Apply now via MedRep Connect Pro!/, 'Expo share includes the application attribution')
 assert.match(nativeApp, /if \(includeContacts && phone\)/, 'Expo share only includes contacts after server-authorized access')
-assert.match(nativeApp, /accessibilityLabel="Hiring manager hidden"/, 'Expo labels the private hiring manager without exposing the value')
-assert.match(nativeApp, /accessibilityLabel="Phone number hidden"/)
-assert.match(nativeApp, /accessibilityLabel="Email address hidden"/)
+assert.match(hiringContactCard, /accessibilityLabel="Hiring manager hidden"/, 'Expo labels the private hiring manager without exposing the value')
+assert.match(hiringContactCard, /accessibilityLabel="Phone number hidden"/)
+assert.match(hiringContactCard, /accessibilityLabel="Email address hidden"/)
 assert.match(nativeApp, /blurredCompany:\{filter:'blur\(3px\)'\}/, 'Expo uses a visual blur style for confidential placeholders')
 assert.match(jobDetail, /LockedValue label="Contact number"/)
 assert.match(jobDetail, /LockedValue label="Manager email"/)
