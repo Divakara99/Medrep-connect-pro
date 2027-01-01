@@ -915,7 +915,7 @@ function JobsScreen(props: {
 function JobFiltersSheet({ visible, jobs, value, onChange, onClose, onApply, onReset }: { visible: boolean; jobs: Vacancy[]; value: JobFilterSelection; onChange: React.Dispatch<React.SetStateAction<JobFilterSelection>>; onClose: () => void; onApply: () => void; onReset: () => void }) {
   type SectionKey = 'category' | 'location' | 'hq' | 'experience' | 'jobType'
   const insets = useSafeAreaInsets()
-  const [expandedSections, setExpandedSections] = useState<Record<SectionKey, boolean>>({ category: true, location: false, hq: false, experience: false, jobType: false })
+  const [expandedSections, setExpandedSections] = useState<Record<SectionKey, boolean>>({ category: false, location: false, hq: false, experience: false, jobType: false })
   const toggleSection = (key: SectionKey) => setExpandedSections((current) => ({ ...current, [key]: !current[key] }))
   const hqOptions = [...new Set(jobs.flatMap((job) => (job.hq ?? '').split(/\r?\n/).map((hq) => hq.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b))
   const update = <K extends keyof JobFilterSelection>(key: K, next: JobFilterSelection[K]) => onChange((current) => ({ ...current, [key]: next }))

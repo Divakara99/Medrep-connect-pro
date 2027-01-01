@@ -19,5 +19,6 @@ assert.match(native, /value\.category\.includes\(/, 'Expo category choices are i
 assert.match(native, /function FilterAccordion\(/, 'Expo filter sections use a reusable collapsible heading component')
 for (const title of ['Category', 'Location', 'HQ / Headquarter', 'Experience level', 'Job type']) assert.ok(native.includes(`title="${title}"`), `Expo ${title} section is collapsible`)
 assert.match(native, /accessibilityState=\{\{ expanded \}\}/, 'collapsible filter sections expose their expanded state accessibly')
+assert.match(native, /category: false, location: false, hq: false, experience: false, jobType: false/, 'Category and all other Expo filter sections can start collapsed')
 assert.ok(!/Job type · select any/.test(web + native), 'job-type filter no longer includes the select-any prompt')
 console.log('job filters: multi-select HQ, category, and job-type checkbox controls on web and Expo passed')
