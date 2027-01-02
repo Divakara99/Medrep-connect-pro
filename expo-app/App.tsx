@@ -497,7 +497,8 @@ export default function App() {
     if (!session) { setJobs([]); return }
     void refreshJobs()
     void loadProfile()
-    void loadPlans()
+    // Plan catalog is fetched on demand when the Plans panel opens; avoid an
+    // extra catalog request during sign-in and duplicate loading on navigation.
     void loadEntitlement()
     void loadResumes()
   }, [session?.user.id, refreshJobs])
@@ -825,7 +826,7 @@ export default function App() {
       else if (accountPanel === 'support') await openRequests()
       else if (accountPanel === 'plans') await Promise.all([loadPlans(), loadEntitlement()])
       else if (accountPanel === 'profile') await Promise.all([loadProfile(), loadResumes()])
-      else if (tab === 'account') { await Promise.all([loadProfile(), loadResumes(), loadPlans(), loadEntitlement()]) }
+      else if (tab === 'account') { await Promise.all([loadProfile(), loadResumes(), loadEntitlement()]) }
       else await refreshJobs()
     } finally { setRefreshing(false) }
   }
@@ -979,7 +980,11 @@ Job description: ${job.description}` : '', '',
       && matchesJobFilters(job, jobFilters))
   }, [jobs, search, jobFilters, tab])
 
-  if (!authHydrated || authLoading || accessChecking) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
+  // Restore the local session before rendering, but do not hold the whole app
+  // behind a second network round-trip. Account-access verification continues
+  // in the background; a blocked or unverifiable account still switches to the
+  // restricted screen, and server RPC/RLS checks remain authoritative.
+  if (!authHydrated || authLoading) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Restoring your session…</Text></SafeAreaView></SafeAreaProvider>
   if (accountBlocked) return <SafeAreaProvider><ExpoStatusBar style="dark"/><SafeAreaView style={[s.authPage, { padding: 24 }]} edges={['top','bottom','left','right']}><View style={[s.jobCard, { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 14 }]}><Ionicons name="lock-closed" size={38} color={C.brand}/><Text style={s.screenTitle}>Account access restricted</Text><Text style={s.bodyText}>{accountBlocked.reason}</Text><Text style={s.muted}>If you believe this is a mistake, contact MedRep Connect support.</Text><Pressable onPress={() => void Linking.openURL('mailto:akhildivakara@gmail.com?subject=Account%20access%20support')} style={s.primaryButton}><Text style={s.primaryButtonText}>Contact support</Text></Pressable><Pressable onPress={() => { accountBlockedRef.current = false; setAccountBlocked(null); setSession(null); void supabase.auth.signOut({ scope: 'local' }) }} style={{ alignItems: 'center', paddingVertical: 12, borderWidth: 1, borderColor: C.line, borderRadius: 13 }}><Text style={{ color: C.ink, fontWeight: '800' }}>Sign out</Text></Pressable></View></SafeAreaView></SafeAreaProvider>
   if (adminPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><AdminPortal onClose={() => { adminEntryAllowedRef.current = false; setAdminPortal(false) }}/></SafeAreaProvider>
   if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenAdmin={() => { adminEntryAllowedRef.current = true; setAdminPortal(true) }} /></SafeAreaProvider>
@@ -1402,7 +1407,7 @@ function PlansScreen({ plans, loading, error, entitlementError, userId, subscrib
   const bestValuePlanId = [...plans].filter((plan) => plan.days > 0 && plan.amount_paise > 0).sort((a, b) => a.amount_paise / a.days - b.amount_paise / b.days)[0]?.id
   return <ScrollView contentContainerStyle={{ gap: 9, paddingBottom: 24 }}>
     <View><Text style={s.screenSub}>Unlock contact details with verified access.</Text></View>
-    {loading ? <ActivityIndicator color={C.brand}/> : null}
+    {loading && plans.length === 0 ? <ActivityIndicator color={C.brand}/> : null}
     {error ? <Text style={s.errorText}>{error}</Text> : null}
     {entitlementError ? <Text style={s.errorText}>Pass status could not be synced: {entitlementError}</Text> : null}
     {subscribedUntil ? <View style={[s.planNote, { padding: 10 }]}><Ionicons name="checkmark-circle" size={18} color={C.green}/><Text style={[s.bodyText, { flex: 1, fontSize: 11 }]}>Your pass is active until {new Date(subscribedUntil).toLocaleString('en-IN')}.</Text></View> : null}

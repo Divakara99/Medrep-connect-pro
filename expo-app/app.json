@@ -2,7 +2,7 @@
   "expo": {
     "name": "MedRep Connect Pro",
     "slug": "medrep-connect-expo",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "medrepconnect",
@@ -10,7 +10,7 @@
     "splash": { "image": "./assets/icon.png", "resizeMode": "contain", "backgroundColor": "#f4f7fb" },
     "newArchEnabled": true,
     "platforms": ["android", "web"],
-    "android": { "package": "in.medrepconnect.app", "versionCode": 33, "blockedPermissions": ["android.permission.RECORD_AUDIO"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#2155f5" } },
+    "android": { "package": "in.medrepconnect.app", "versionCode": 34, "blockedPermissions": ["android.permission.RECORD_AUDIO"], "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#2155f5" } },
     "web": { "bundler": "metro", "name": "MedRep Connect Pro" },
     "plugins": ["expo-secure-store", "expo-document-picker", ["expo-location", { "locationWhenInUsePermission": "Allow MedRep Connect Pro to show your current device location in the Admin Profile while the app is open." }], ["expo-image-picker", { "photosPermission": "Allow MedRep Connect Pro to use a selected profile photo.", "cameraPermission": false }], "react-native-iap", ["react-native-google-mobile-ads", { "androidAppId": "ca-app-pub-3694622521401615~5426441207" }], ["expo-build-properties", { "android": { "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }" } }], ["expo-splash-screen", { "image": "./assets/icon.png", "imageWidth": 160, "resizeMode": "contain", "backgroundColor": "#f4f7fb" }]]
   }

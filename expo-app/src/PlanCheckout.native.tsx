@@ -9,20 +9,14 @@ type CheckoutProps = { plan: Plan; userId: string; onActivated: () => void }
 const ANDROID_BILLING_CHANNEL = process.env.EXPO_PUBLIC_ANDROID_BILLING_CHANNEL ?? 'razorpay'
 
 export default function PlanCheckout(props: CheckoutProps) {
-  // Keep Google Play as the only purchase channel in Play-distributed builds.
-  // Sideload/test builds can offer both channels; Play Billing is enabled only
-  // when Google recognizes the installation/account as eligible for the app.
+  // Play-distributed builds use Google Play Billing only. Sideload/test builds
+  // use Razorpay only, so an ineligible Play test account cannot crowd out or
+  // visually obscure the working checkout action.
   if (ANDROID_BILLING_CHANNEL === 'google_play') return <GooglePlayPlanCheckout {...props} />
-  return <View style={{ gap: 7 }}>
-    <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Choose a payment method</Text>
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
-      <View style={{ flex: 1, minWidth: 0, padding: 6, borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0' }}><RazorpayPlanCheckout {...props} /></View>
-      <View style={{ flex: 1, minWidth: 0, padding: 6, borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0' }}><GooglePlayPlanCheckout {...props} /></View>
-    </View>
-  </View>
+  return <RazorpayPlanCheckout {...props} />
 }
 
-function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
+function RazorpayPlanCheckout({ plan, onActivated }: CheckoutProps) {
   const [busy, setBusy] = useState(false)
 
   async function buy() {
@@ -78,11 +72,11 @@ function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
   </Pressable>
 }
 
-function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
+function GooglePlayPlanCheckout({ plan, onActivated }: CheckoutProps) {
   const [busy, setBusy] = useState(false)
   const [productsLoading, setProductsLoading] = useState(false)
-  const [storeError, setStoreError] = useState('')
-  const [storePrice, setStorePrice] = useState('')
+  const [productError, setProductError] = useState('')
+  const [purchaseError, setPurchaseError] = useState('')
   const handled = useRef(new Set<string>())
   const finishRef = useRef<((args: { purchase: Purchase; isConsumable: boolean }) => Promise<void>) | null>(null)
 
@@ -124,20 +118,21 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
         const storeMessage = /billing unavailable|not configured|not available/i.test(error.message)
           ? 'Google Play cannot bill this installation yet. Install the app from its opted-in Play testing track and verify the product is active in Play Console.'
           : error.message || 'The purchase could not be started.'
-        setStoreError(storeMessage)
+        setPurchaseError(storeMessage)
         Alert.alert('Google Play billing unavailable', storeMessage)
       }
     },
   })
 
-  finishRef.current = finishTransaction
+  useEffect(() => { finishRef.current = finishTransaction }, [finishTransaction])
 
   const loadStoreProduct = useCallback(async () => {
     if (Platform.OS !== 'android' || !connected || !plan.play_product_id) return
     setProductsLoading(true)
-    setStoreError('')
+    setProductError('')
+    setPurchaseError('')
     try { await fetchProducts({ skus: [plan.play_product_id], type: 'in-app' }) }
-    catch (error) { setStoreError(error instanceof Error ? error.message : 'Google Play plan details could not be loaded.') }
+    catch (error) { setProductError(error instanceof Error ? error.message : 'Google Play plan details could not be loaded.') }
     finally { setProductsLoading(false) }
   }, [connected, fetchProducts, plan.play_product_id])
 
@@ -149,10 +144,13 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
   }, [availablePurchases, plan.play_product_id, verifyPurchase])
 
   const product = products.find((item) => item.id === plan.play_product_id)
-  useEffect(() => {
-    if (product?.displayPrice) setStorePrice(product.displayPrice)
-    else if (connected && !productsLoading && plan.play_product_id) setStoreError('Google Play does not offer this product to this app installation/account. Confirm the app is installed from its opted-in Play testing track and that the product is active in Play Console.')
-  }, [connected, plan.play_product_id, product, productsLoading])
+  const productWarning = !plan.play_product_id
+    ? 'This pass is not configured for Google Play yet. Please contact support.'
+    : connected && !productsLoading && !product
+      ? 'Google Play does not offer this product to this app installation/account. Install from the opted-in Play testing track and confirm the product is active in Play Console.'
+      : ''
+  const storeMessage = purchaseError || (product ? '' : productError || productWarning)
+  const storePrice = product?.displayPrice || ''
 
   async function buy() {
     if (Platform.OS !== 'android') {
@@ -167,6 +165,7 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
       Alert.alert('Google Play unavailable', 'Open this app from Google Play on an Android device and try again.')
       return
     }
+    setPurchaseError('')
     setBusy(true)
     try {
       await requestPurchase({ request: { android: { skus: [plan.play_product_id] } }, type: 'in-app' })
@@ -191,9 +190,9 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
 
   return <View style={{ flex: 1, minWidth: 0, alignItems: 'stretch', gap: 3 }}>
     {productsLoading ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}><ActivityIndicator size="small" color="#1748dc"/><Text numberOfLines={1} style={{ color: '#64748b', fontSize: 9 }}>Loading price…</Text></View> : null}
-    {storeError ? <View style={{ width: '100%', gap: 3 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 9 }}>{storeError}</Text><Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 9 }}>Retry Play price</Text></Pressable></View> : null}
+    {storeMessage ? <View style={{ width: '100%', gap: 3 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 9 }}>{storeMessage}</Text>{!product && plan.play_product_id ? <Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 9 }}>Retry Play price</Text></Pressable> : null}</View> : null}
     {!connected && Platform.OS === 'android' ? <Text numberOfLines={1} style={{ color: '#64748b', fontSize: 9 }}>Connecting…</Text> : null}
-    <Pressable accessibilityRole="button" accessibilityLabel="Buy with Google Play" disabled={busy || productsLoading || Boolean(storeError) || !product} onPress={() => void buy()} style={{ minHeight: 34, width: '100%', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 5, paddingVertical: 7, opacity: busy || productsLoading || Boolean(storeError) || !product ? 0.55 : 1 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Buy with Google Play" disabled={busy || productsLoading || Boolean(storeMessage) || !product} onPress={() => void buy()} style={{ minHeight: 34, width: '100%', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 5, paddingVertical: 7, opacity: busy || productsLoading || Boolean(storeMessage) || !product ? 0.55 : 1 }}>
       <Text numberOfLines={1} style={{ color: '#1748dc', fontWeight: '800', fontSize: 10 }}>{busy ? 'Verifying…' : `Google Play${storePrice ? ` · ${storePrice}` : ''}`}</Text>
     </Pressable>
     <Pressable accessibilityLabel="Restore Google Play purchases" disabled={busy} onPress={() => void restore()} style={{ alignSelf: 'center', paddingHorizontal: 5, paddingVertical: 2 }}>
