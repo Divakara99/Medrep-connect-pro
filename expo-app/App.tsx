@@ -413,8 +413,7 @@ export default function App() {
   }
 
   async function submitAuth() {
-    // The main login form hands admin credentials off to the dedicated portal,
-    // which performs its own MFA flow. Do not auto-route this transient session.
+    // Do not let a submitted admin account bypass the logo-tap entry gesture.
     skipAdminAutoRoute.current = authMode === 'signin'
     setAuthBusy(true); setAuthError('')
     try {
@@ -428,9 +427,8 @@ export default function App() {
           : await supabase.auth.signUp({ email: email.trim().toLowerCase(), password, options: { data: { name: fullName.trim() } } })
         if (result.error) throw result.error
         if (authMode === 'signin' && isAdministratorSession(result.data.session)) {
-          await supabase.auth.signOut()
-          setAdminPortal(true)
-          return
+          await supabase.auth.signOut({ scope: 'local' })
+          throw new Error('Invalid email or password.')
         }
         if (authMode === 'signup' && !result.data.session) setAuthError('Check your email to confirm your account, then sign in.')
       }
@@ -872,13 +870,13 @@ function AuthScreen(props: {
     if (props.authMode !== 'signin') return
     logoTapCount.current += 1
     if (logoTapTimer.current) clearTimeout(logoTapTimer.current)
-    if (logoTapCount.current >= 5) {
+    if (logoTapCount.current > 5) {
       logoTapCount.current = 0
       logoTapTimer.current = null
       props.onOpenAdmin()
       return
     }
-    // Give mobile users enough time to make five deliberate taps without
+    // Give mobile users enough time to make six deliberate taps without
     // the hidden admin gesture timing out between taps.
     logoTapTimer.current = setTimeout(() => { logoTapCount.current = 0; logoTapTimer.current = null }, 5000)
   }
