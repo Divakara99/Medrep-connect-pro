@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { File, Paths } from 'expo-file-system'
@@ -113,6 +113,7 @@ export default function AdminPortal({ onClose }: { onClose: () => void }) {
 
 type ConsoleTab = 'Overview' | 'Users' | 'Vacancies' | 'Plans' | 'Tickets' | 'Delete Requests' | 'Profile' | 'Settings'
 type ConsoleUser = { id: string; name: string; email: string; phone: string; role: string; isBlocked: boolean; blockedReason: string; blockedAt: string; address: string; city: string; state: string; pinCode: string; hq: string; workStatus: string; education: string[]; experienceCount: number; experienceDetails: string[]; profileData: Record<string, unknown>; subscribed: boolean; subscribedUntil: string; planName: string; joinedAt: string }
+type LiveLocation = { user_id: string; latitude: number; longitude: number; accuracy_m: number | null; last_seen_at: string; location_updated_at: string | null }
 type ConsoleVacancy = { id: string; status: string; expires_at?: string; data: Record<string, any> }
 type ConsolePlan = { id: string; title: string; days: number; amount_paise: number; tagline: string; popular: boolean; active: boolean; play_product_id?: string | null; features?: string[] }
 type ConsoleTicket = { id: string; user_id: string; kind: string; subject: string; message: string; status: string; admin_reply?: string | null; created_at: string; user_accounts?: { name?: string; email?: string } }
@@ -176,6 +177,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const [adminIdentity, setAdminIdentity] = useState<{ name: string; joinedAt: string; mfaVerified: boolean | null }>({ name: '', joinedAt: '', mfaVerified: null })
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
   const [users, setUsers] = useState<ConsoleUser[]>([])
+  const [liveLocations, setLiveLocations] = useState<Record<string, LiveLocation>>({})
   const [vacancies, setVacancies] = useState<ConsoleVacancy[]>([])
   const [plans, setPlans] = useState<ConsolePlan[]>([])
   const [tickets, setTickets] = useState<ConsoleTicket[]>([])
@@ -188,6 +190,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const [filter, setFilter] = useState('All')
   const [vacancyFilter, setVacancyFilter] = useState('All')
   const [ticketReply, setTicketReply] = useState<Record<string, string>>({})
+  const [ticketFilter, setTicketFilter] = useState<'Pending' | 'Resolved' | 'All'>('Pending')
   const [planDraft, setPlanDraft] = useState<ConsolePlan | null>(null)
   const [vacancyDraft, setVacancyDraft] = useState<ConsoleVacancy | null>(null)
   const [vacancyFormErrors, setVacancyFormErrors] = useState<Record<string, string>>({})
@@ -196,6 +199,9 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const [selectedUser, setSelectedUser] = useState<ConsoleUser | null>(null)
   const [selectedVacancy, setSelectedVacancy] = useState<ConsoleVacancy | null>(null)
   const [selectedTicket, setSelectedTicket] = useState<ConsoleTicket | null>(null)
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  const [darkMode, setDarkMode] = useState(false)
+  const [pushPreference, setPushPreference] = useState(true)
 
   async function getReadableError(cause: unknown, fallback: string): Promise<string> {
     if (cause && typeof cause === 'object') {
@@ -252,6 +258,26 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void reload() }, [reload])
+  const refreshLiveLocations = useCallback(async () => {
+    const { data, error: presenceError } = await supabase.functions.invoke('admin-mobile-console', { body: { action: 'presence' } })
+    if (presenceError || data?.error) return
+    const next: Record<string, LiveLocation> = {}
+    for (const row of Array.isArray(data?.presence) ? data.presence : []) {
+      if (typeof row?.user_id === 'string' && Number.isFinite(Number(row.latitude)) && Number.isFinite(Number(row.longitude))) next[row.user_id] = row as LiveLocation
+    }
+    setLiveLocations(next)
+  }, [])
+  useEffect(() => {
+    if (tab !== 'Overview' && tab !== 'Users') return
+    void refreshLiveLocations()
+    const timer = setInterval(() => { void refreshLiveLocations() }, 15_000)
+    return () => clearInterval(timer)
+  }, [tab, refreshLiveLocations])
+  useEffect(() => {
+    if (!autoRefresh) return
+    const timer = setInterval(() => { if (!loading && !busy) void reload() }, 60_000)
+    return () => clearInterval(timer)
+  }, [autoRefresh, loading, busy, reload])
 
   async function run(labelText: string, action: () => any, successText: string) {
     setBusy(true); setError(''); setNotice('')
@@ -289,6 +315,21 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   async function updateTicket(ticket: ConsoleTicket, status: 'open' | 'in_progress' | 'resolved') {
     const reply = (ticketReply[ticket.id] ?? ticket.admin_reply ?? '').trim()
     await run('Update ticket', () => supabase.rpc('admin_update_support_request', { p_id: ticket.id, p_status: status, p_reply: reply || null }), 'Ticket updated and reply saved.')
+  }
+  async function contactTicketUser(ticket: ConsoleTicket, channel: 'email' | 'call') {
+    const user = users.find((item) => item.id === ticket.user_id)
+    if (!user) { setError('The ticket raiser could not be matched to a Supabase user record. Refresh and try again.'); return }
+    const ticketNo = ticket.id.replace(/-/g, '').slice(-5).toUpperCase()
+    const subject = `Re: ${ticket.subject} [Ticket #${ticketNo}]`
+    const body = `Hello ${user.name || 'there'},\n\nI am following up on your support ticket #${ticketNo}.\n\nTicket: ${ticket.subject}\nYour message: ${ticket.message}\nCurrent status: ${ticket.status.replace('_', ' ')}\n\nRegards,\nMedRep Connect Pro Support`
+    const rawPhone = user.phone.trim()
+    if (channel === 'call' && !rawPhone) { setError('No phone number is available for this ticket raiser.'); return }
+    if (channel === 'email' && !user.email.trim()) { setError('No email address is available for this ticket raiser.'); return }
+    const url = channel === 'email'
+      ? `mailto:${encodeURIComponent(user.email.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+      : `tel:${rawPhone.replace(/[^+\d]/g, '')}`
+    try { await Linking.openURL(url) }
+    catch { setError(channel === 'email' ? 'The email app could not be opened.' : 'The phone dialer could not be opened.') }
   }
   async function savePlan() {
     if (!planDraft) return
@@ -382,7 +423,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       {vacancyFormErrors[field.key] ? <Text accessibilityRole="alert" style={{ color: red, fontSize: 11, fontWeight: '700' }}>⚠ {vacancyFormErrors[field.key]}</Text> : null}
     </View>
   }
-  return <View style={{ flex: 1, backgroundColor: '#f4f7fb' }}>
+  return <View style={{ flex: 1, backgroundColor: darkMode ? '#0f172a' : '#f4f7fb' }}>
     <Header title="Administrator console" email={email} onRefresh={() => void reload()} />
     {nav}
     {!!error && <Text accessibilityRole="alert" style={[errorBox, { marginHorizontal: 14, marginTop: 4 }]}>{error}</Text>}
@@ -391,7 +432,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       {tab === 'Overview' && <>
         <Text style={heading}>Live overview</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
-          {statCard('Total users', stats?.totalUsers ?? '—', 'Users')}{statCard('Active users', stats?.activeUsers ?? '—', 'Users')}{statCard('Blocked users', stats?.blockedUsers ?? '—', 'Users')}
+          {statCard('Total users', stats?.totalUsers ?? '—', 'Users')}{statCard('Online live users', Object.keys(liveLocations).length, 'Users', 'Only opted-in foreground shares')}{statCard('Active users', stats?.activeUsers ?? '—', 'Users')}{statCard('Blocked users', stats?.blockedUsers ?? '—', 'Users')}
           {statCard('Active vacancies', stats?.totalVacancies?.active ?? '—', 'Vacancies')}{statCard('On hold', stats?.totalVacancies?.onHold ?? '—', 'Vacancies')}{statCard('Expired vacancies', stats?.totalVacancies?.expired ?? '—', 'Vacancies')}
           {statCard('Active subscriptions', stats?.activeSubscriptions ?? '—', 'Users')}{statCard('Active plans', stats?.activePlans ?? '—', 'Plans')}{statCard('Open tickets', stats?.openTickets ?? '—', 'Tickets')}{statCard('Pending delete requests', stats?.pendingDeleteRequests ?? '—', 'Delete Requests')}
         </View>
@@ -405,6 +446,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}><Text style={[heading, { flex: 1 }]}>{user.name}</Text><Pill text={user.isBlocked ? 'Blocked' : user.subscribed ? 'Subscribed' : 'Active'} /></View>
           <Text style={body} numberOfLines={1}>{user.email}{user.phone ? ` · ${user.phone}` : ''}</Text>
           <Text style={small}>{user.workStatus || 'Work status not set'} · {user.experienceCount || userExperienceDetails(user).length} experience entr{(user.experienceCount || userExperienceDetails(user).length) === 1 ? 'y' : 'ies'} · Tap for details ›</Text>
+          {liveLocations[user.id] ? <Text style={{ color: '#137347', fontSize: 11, fontWeight: '700' }}>● Online · Sharing location {Number(liveLocations[user.id].latitude).toFixed(4)}, {Number(liveLocations[user.id].longitude).toFixed(4)}</Text> : <Text style={{ color: muted, fontSize: 10 }}>Not currently sharing live location</Text>}
         </Pressable>)}
         {!visibleUsers.length && <Text style={card}>No users match this search or filter.</Text>}
       </>}
@@ -425,8 +467,27 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={heading}>Plans · {plans.length}</Text><Action title="+ New plan" onPress={() => setPlanDraft({ id: '', title: '', days: 30, amount_paise: 10000, tagline: '', popular: false, active: true, features: [] })} /></View>
         {plans.map((plan) => <View key={plan.id} style={card}><Text style={heading}>{plan.title} · ₹{(plan.amount_paise / 100).toFixed(0)}</Text><Text style={body}>{plan.days} days · {plan.active ? 'Enabled' : 'Disabled'}{plan.tagline ? ` · ${plan.tagline}` : ''}</Text>{plan.features?.length ? <Text style={small}>{plan.features.join(' · ')}</Text> : null}<View style={{ flexDirection: 'row', gap: 8 }}><Action title="Edit" onPress={() => setPlanDraft({ ...plan })} /><Action title={plan.active ? 'Disable' : 'Enable'} disabled={busy} onPress={() => void run('Update plan', () => supabase.rpc('admin_save_billing_plan', { p_id: plan.id, p_title: plan.title, p_days: plan.days, p_amount_paise: plan.amount_paise, p_tagline: plan.tagline ?? '', p_popular: plan.popular, p_active: !plan.active, p_play_product_id: plan.play_product_id ?? null, p_features: plan.features ?? [] }), `Plan ${plan.active ? 'disabled' : 'enabled'}.`)} /><Pressable disabled={busy} onPress={() => confirmDanger('Delete plan', `Delete “${plan.title}”? Plans with payment history are protected.`, () => void run('Delete plan', () => supabase.rpc('admin_delete_billing_plan', { p_id: plan.id }), 'Plan deleted.'))} style={{ backgroundColor: '#fff1f0', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 11 }}><Text style={{ color: red, fontWeight: '800' }}>Delete</Text></Pressable></View></View>)}
       </>}
-      {tab === 'Tickets' && <><Text style={heading}>Support tickets · {tickets.length}</Text>
-        {tickets.map((ticket) => <View key={ticket.id} style={card}><Pressable accessibilityRole="button" onPress={() => setSelectedTicket(ticket)}><Text style={heading}>{ticket.subject} ›</Text><Text style={small}>{ticket.kind} · {ticket.status.replace('_',' ')} · {new Date(ticket.created_at).toLocaleString('en-IN')} · User {ticket.user_id}</Text><Text style={small}>Tap ticket for full details and history.</Text></Pressable><Text style={body}>{ticket.message}</Text>{ticket.admin_reply ? <Text style={body}>Current reply: {ticket.admin_reply}</Text> : null}<TextInput value={ticketReply[ticket.id] ?? ticket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [ticket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 65, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy} onPress={() => void updateTicket(ticket, 'open')} /><Action title="In Progress" disabled={busy} onPress={() => void updateTicket(ticket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(ticket, 'resolved')} /></View></View>)}
+      {tab === 'Tickets' && <>
+        {(() => {
+          const pendingTickets = tickets.filter((ticket) => ticket.status !== 'resolved')
+          const resolvedTickets = tickets.filter((ticket) => ticket.status === 'resolved')
+          const shownTickets = ticketFilter === 'Pending' ? pendingTickets : ticketFilter === 'Resolved' ? resolvedTickets : tickets
+          return <>
+            <Text style={heading}>Support tickets · {pendingTickets.length} pending · {resolvedTickets.length} resolved</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{(['Pending', 'Resolved', 'All'] as const).map((value) => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: ticketFilter === value }} onPress={() => setTicketFilter(value)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, backgroundColor: ticketFilter === value ? blue : '#eaf0ff' }}><Text style={{ color: ticketFilter === value ? '#fff' : blue, fontSize: 12, fontWeight: '800' }}>{value} · {value === 'Pending' ? pendingTickets.length : value === 'Resolved' ? resolvedTickets.length : tickets.length}</Text></Pressable>)}</View>
+            {shownTickets.map((ticket) => {
+              const ticketUser = users.find((item) => item.id === ticket.user_id)
+              return <View key={ticket.id} style={card}>
+                <Pressable accessibilityRole="button" onPress={() => setSelectedTicket(ticket)}><Text style={heading}>{ticket.subject} ›</Text><Text style={small}>{ticket.kind} · {ticket.status.replace('_',' ')} · {new Date(ticket.created_at).toLocaleString('en-IN')}</Text></Pressable>
+                <View style={{ padding: 10, borderRadius: 10, backgroundColor: '#f8fafc', gap: 3 }}><Text style={{ color: navy, fontSize: 13, fontWeight: '800' }}>Raised by {ticketUser?.name || 'User'}</Text><Text style={small}>{ticketUser?.email || 'No email on account'} · {ticketUser?.phone || 'No phone on account'}</Text></View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Email user" disabled={!ticketUser?.email} onPress={() => void contactTicketUser(ticket, 'email')} /><Action title="Call user" disabled={!ticketUser?.phone} onPress={() => void contactTicketUser(ticket, 'call')} /></View>
+                <Text style={body}>{ticket.message}</Text>{ticket.admin_reply ? <Text style={body}>Current reply: {ticket.admin_reply}</Text> : null}
+                {ticket.status !== 'resolved' && <><TextInput value={ticketReply[ticket.id] ?? ticket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [ticket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 65, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy || ticket.status === 'open'} onPress={() => void updateTicket(ticket, 'open')} /><Action title="In Progress" disabled={busy || ticket.status === 'in_progress'} onPress={() => void updateTicket(ticket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(ticket, 'resolved')} /></View></>}
+              </View>
+            })}
+            {!shownTickets.length && <Text style={card}>No {ticketFilter.toLowerCase()} tickets.</Text>}
+          </>
+        })()}
       </>}
       {tab === 'Profile' && <AdminProfilePanel
         email={email}
@@ -438,10 +499,23 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
         refreshing={loading}
         onRefresh={() => void reload()}
       />}
-      {tab === 'Settings' && <View style={card}><Text style={heading}>Settings</Text><Text style={body}>Admin console preferences</Text><Text style={small}>Data is loaded from the active Supabase admin session. Use refresh to sync the latest users, vacancies, plans and support requests.</Text><Action title="Refresh dashboard" disabled={loading} onPress={() => void reload()} /><Action title="Open Profile" onPress={() => setTab('Profile')} /><Pressable accessibilityRole="button" onPress={onExit} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#fff1f0', borderWidth: 1, borderColor: '#fecaca' }}><Text style={{ color: red, fontWeight: '800', fontSize: 12 }}>Sign out</Text></Pressable></View>}
+      {tab === 'Settings' && <View style={[card, { padding: 18, gap: 14, backgroundColor: darkMode ? '#172033' : '#fff', borderColor: darkMode ? '#334155' : line }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}><View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: darkMode ? '#26344c' : '#f1f5f9' }}><Ionicons name="settings-outline" size={24} color={darkMode ? '#dbeafe' : '#475569'}/></View><View style={{ flex: 1 }}><Text style={{ color: darkMode ? '#f8fafc' : navy, fontSize: 22, fontWeight: '900' }}>Settings</Text><Text style={{ color: darkMode ? '#cbd5e1' : muted, fontSize: 12 }}>Admin console preferences</Text></View></View>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 13, borderRadius: 12, backgroundColor: darkMode ? '#172b45' : '#eff6ff', borderWidth: 1, borderColor: darkMode ? '#36577e' : '#bfdbfe' }}><Ionicons name="server-outline" size={19} color={blue}/><Text style={{ flex: 1, color: darkMode ? '#dbeafe' : '#1e3a5f', fontSize: 12, lineHeight: 18 }}>Data is loaded from the active Supabase admin session. Use refresh to sync users, vacancies, plans and support requests.</Text></View>
+        <Pressable accessibilityRole="button" disabled={loading} onPress={() => void reload()} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 12, backgroundColor: blue, opacity: loading ? 0.65 : 1 }}><Ionicons name="refresh" size={19} color="#fff"/><Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>{loading ? 'Refreshing…' : 'Refresh dashboard'}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => setTab('Profile')} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: darkMode ? '#202b3d' : '#fff' }}><Ionicons name="person-outline" size={18} color={blue}/><Text style={{ color: blue, fontSize: 13, fontWeight: '800' }}>Open Profile</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={onExit} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#f1b9b8', backgroundColor: '#fff4f3' }}><Ionicons name="log-out-outline" size={18} color={red}/><Text style={{ color: red, fontWeight: '800', fontSize: 13 }}>Sign out</Text></Pressable>
+        <View style={{ height: 1, backgroundColor: darkMode ? '#334155' : line, marginTop: 4 }}/>
+        <Text style={{ color: darkMode ? '#f8fafc' : navy, fontSize: 14, fontWeight: '800' }}>Session &amp; Sync</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><Text style={{ color: darkMode ? '#e2e8f0' : navy, fontSize: 12 }}>Last synced</Text><Text style={{ color: '#15803d', fontSize: 12, fontWeight: '700' }}>{lastSyncedAt ? `✓ Just now · ${new Date(lastSyncedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'}</Text></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: darkMode ? '#e2e8f0' : navy, fontSize: 12 }}>Supabase session</Text><Text style={{ color: '#15803d', backgroundColor: '#ecfdf5', overflow: 'hidden', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4, fontSize: 10, fontWeight: '800' }}>Connected</Text></View>
+        <Text style={{ color: darkMode ? '#f8fafc' : navy, fontSize: 14, fontWeight: '800', marginTop: 4 }}>Console Settings</Text>
+        {([{ label: 'Enable push notifications', value: pushPreference, onChange: setPushPreference }, { label: 'Dark mode', value: darkMode, onChange: setDarkMode }, { label: 'Auto-refresh dashboard', value: autoRefresh, onChange: setAutoRefresh }] as const).map((item) => <View key={item.label} style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><Text style={{ color: darkMode ? '#e2e8f0' : navy, fontSize: 12 }}>{item.label}</Text><Switch value={item.value} onValueChange={item.onChange} trackColor={{ false: '#cbd5e1', true: blue }} thumbColor="#fff" accessibilityLabel={item.label}/></View>)}
+        <View style={{ height: 1, backgroundColor: darkMode ? '#334155' : line, marginTop: 4 }}/><Text style={{ color: '#94a3b8', fontSize: 10, textAlign: 'center' }}>MedRep Connect Pro · Supabase Admin Console</Text>
+      </View>}
       {tab === 'Delete Requests' && <><Text style={heading}>Pending account deletion · {deleteRequests.length}</Text>{deleteRequests.map((request) => <View key={request.id} style={card}><Text style={heading}>{request.user_name}</Text><Text style={body}>{request.email} · {request.phone}</Text><Text style={small}>Requested {new Date(request.requested_at).toLocaleString('en-IN')}</Text><Text style={body}>{request.reason}</Text><View style={{ flexDirection: 'row', gap: 8 }}><Pressable disabled={busy || !request.user_id} onPress={() => { const target = users.find((item) => item.id === request.user_id); if (target) removeUser(target, request.id); else setError('User account could not be matched to this request.') }} style={{ backgroundColor: '#fff1f0', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 11 }}><Text style={{ color: red, fontWeight: '800' }}>Approve & permanently delete</Text></Pressable><Action title="Reject" disabled={busy} onPress={() => confirmDanger('Reject deletion request', `Reject ${request.email}'s account deletion request?`, () => void run('Reject request', () => supabase.rpc('admin_reject_account_delete_request', { p_request_id: request.id, p_note: 'Rejected by administrator.' }), 'Deletion request rejected.'))} /></View></View>)}{!deleteRequests.length && <Text style={card}>No pending deletion requests.</Text>}</>}
     </ScrollView>}
-    <Modal visible={!!selectedUser} transparent animationType="slide" onRequestClose={() => setSelectedUser(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>User details</Text>{selectedUser ? <><Detail label="Name" value={selectedUser.name} /><Detail label="Email" value={selectedUser.email} /><Detail label="Phone" value={selectedUser.phone} /><Detail label="Role / status" value={`${selectedUser.role} · ${selectedUser.isBlocked ? 'Blocked' : 'Active'}`} /><Detail label="Work status" value={selectedUser.workStatus || 'Not specified'} /><Detail label="Joined" value={selectedUser.joinedAt ? new Date(selectedUser.joinedAt).toLocaleDateString('en-IN') : '—'} /><Detail label="Plan" value={`${selectedUser.planName || 'None'}${selectedUser.subscribedUntil ? ` · until ${new Date(selectedUser.subscribedUntil).toLocaleDateString('en-IN')}` : ''}`} /><Detail label="Address" value={[selectedUser.address, selectedUser.city, selectedUser.state, selectedUser.pinCode].filter(Boolean).join(', ')} /><Detail label="HQ" value={selectedUser.hq} /><Detail label="Education" value={selectedUser.education.join(' · ')} /><Detail label="Experience" value={userExperienceDetails(selectedUser).join('\n') || `${selectedUser.experienceCount} entries`} />{Object.entries(selectedUser.profileData ?? {}).filter(([key, value]) => !['education','experience','photoPath','photo_url','resume'].includes(key) && typeof value === 'string' && value.trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z])/g, ' $1')} value={String(value)} />)}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><Action title={selectedUser.isBlocked ? 'Unblock' : 'Block'} disabled={busy || selectedUser.role === 'admin'} onPress={() => void blockUser(selectedUser, !selectedUser.isBlocked)} /><Action title="Close" onPress={() => setSelectedUser(null)} /></View></> : null}</ScrollView></View></Modal>
+    <Modal visible={!!selectedUser} transparent animationType="slide" onRequestClose={() => setSelectedUser(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>User details</Text>{selectedUser ? <><Detail label="Name" value={selectedUser.name} /><Detail label="Email" value={selectedUser.email} /><Detail label="Phone" value={selectedUser.phone} /><Detail label="Role / status" value={`${selectedUser.role} · ${selectedUser.isBlocked ? 'Blocked' : 'Active'}`} /><Detail label="Work status" value={selectedUser.workStatus || 'Not specified'} /><Detail label="Joined" value={selectedUser.joinedAt ? new Date(selectedUser.joinedAt).toLocaleDateString('en-IN') : '—'} /><Detail label="Plan" value={`${selectedUser.planName || 'None'}${selectedUser.subscribedUntil ? ` · until ${new Date(selectedUser.subscribedUntil).toLocaleDateString('en-IN')}` : ''}`} /><Detail label="Address" value={[selectedUser.address, selectedUser.city, selectedUser.state, selectedUser.pinCode].filter(Boolean).join(', ')} />{liveLocations[selectedUser.id] ? <Detail label="Current location · shared by user" value={`${Number(liveLocations[selectedUser.id].latitude).toFixed(6)}, ${Number(liveLocations[selectedUser.id].longitude).toFixed(6)} · accuracy ${liveLocations[selectedUser.id].accuracy_m ?? '—'} m · updated ${new Date(liveLocations[selectedUser.id].last_seen_at).toLocaleTimeString('en-IN')}`} /> : <Detail label="Live location" value="Not currently shared by this user" />}<Detail label="HQ" value={selectedUser.hq} /><Detail label="Education" value={selectedUser.education.join(' · ')} /><Detail label="Experience" value={userExperienceDetails(selectedUser).join('\n') || `${selectedUser.experienceCount} entries`} />{Object.entries(selectedUser.profileData ?? {}).filter(([key, value]) => !['education','experience','photoPath','photo_url','resume'].includes(key) && typeof value === 'string' && value.trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z])/g, ' $1')} value={String(value)} />)}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><Action title={selectedUser.isBlocked ? 'Unblock' : 'Block'} disabled={busy || selectedUser.role === 'admin'} onPress={() => void blockUser(selectedUser, !selectedUser.isBlocked)} /><Action title="Close" onPress={() => setSelectedUser(null)} /></View></> : null}</ScrollView></View></Modal>
     <Modal visible={!!selectedVacancy} transparent animationType="slide" onRequestClose={() => setSelectedVacancy(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>Vacancy details</Text>{selectedVacancy ? <>{Object.entries({ ...(selectedVacancy.data ?? {}), ...((selectedVacancy.data?.meta && typeof selectedVacancy.data.meta === 'object') ? selectedVacancy.data.meta : {}) }).filter(([key, value]) => !['meta','deleted'].includes(key) && value != null && String(value).trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z_])/g, ' $1')} value={Array.isArray(value) ? value.join(', ') : String(value)} />)}<Detail label="Status" value={selectedVacancy.status} /><Action title="Edit vacancy" onPress={() => { const item = selectedVacancy; setSelectedVacancy(null); setVacancyDraft({ ...item, data: { ...item.data } }) }} /><Action title="Close" onPress={() => setSelectedVacancy(null)} /></> : null}</ScrollView></View></Modal>
     <Modal visible={!!selectedTicket} transparent animationType="slide" onRequestClose={() => setSelectedTicket(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>Support ticket details</Text>{selectedTicket ? <><Detail label="Subject" value={selectedTicket.subject} /><Detail label="Type / status" value={`${selectedTicket.kind} · ${selectedTicket.status}`} /><Detail label="User" value={`${selectedTicket.user_accounts?.name ?? users.find((user) => user.id === selectedTicket.user_id)?.name ?? selectedTicket.user_id} · ${selectedTicket.user_accounts?.email ?? users.find((user) => user.id === selectedTicket.user_id)?.email ?? ''}`} /><Detail label="Submitted" value={new Date(selectedTicket.created_at).toLocaleString('en-IN')} /><Detail label="Query" value={selectedTicket.message} /><Detail label="Admin reply" value={selectedTicket.admin_reply || 'No reply yet'} /><TextInput value={ticketReply[selectedTicket.id] ?? selectedTicket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [selectedTicket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 70, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'open')} /><Action title="In Progress" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'resolved')} /><Action title="Close" onPress={() => setSelectedTicket(null)} /></View></> : null}</ScrollView></View></Modal>
     <Modal visible={!!planDraft} transparent animationType="slide" onRequestClose={() => setPlanDraft(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 16, paddingTop: Math.max(16, insets.top + 8), paddingBottom: Math.max(16, insets.bottom + 8) }}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[card, { gap: 10 }]}><Text style={heading}>{planDraft?.id ? 'Edit plan' : 'Create plan'}</Text>{(['id','title','days','amount_paise','tagline','play_product_id'] as const).map((key) => <View key={key}><Text style={label}>{key === 'amount_paise' ? 'Price (paise)' : key === 'play_product_id' ? 'Play Store product ID' : key}</Text><TextInput value={String(planDraft?.[key] ?? '')} onChangeText={(value) => setPlanDraft((p) => p ? ({ ...p, [key]: key === 'days' || key === 'amount_paise' ? Number(value.replace(/\D/g,'')) : value } as ConsolePlan) : p)} keyboardType={key === 'days' || key === 'amount_paise' ? 'number-pad' : 'default'} style={inputStyle} /></View>)}<Text style={small}>Features (one per line)</Text><TextInput value={(planDraft?.features ?? []).join('\n')} onChangeText={(value) => setPlanDraft((p) => p ? { ...p, features: value.split('\n').filter(Boolean) } : p)} multiline style={[inputStyle, { minHeight: 80 }]} /><View style={{ flexDirection: 'row', gap: 8 }}><Action title="Cancel" onPress={() => setPlanDraft(null)} /><Action title="Save plan" disabled={busy} onPress={() => void savePlan()} /></View></ScrollView></View></Modal>

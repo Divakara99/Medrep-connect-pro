@@ -146,6 +146,16 @@ Deno.serve(async (request: Request) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) body = value as Record<string, unknown>
     } catch { return jsonResponse({ error: 'A valid JSON action is required.' }, 400) }
     const action = text(body.action)
+    if (action === 'presence') {
+      const cutoff = new Date(Date.now() - 90_000).toISOString()
+      const { error: cleanupError } = await context.admin.from('user_live_locations').delete().lt('last_seen_at', cutoff)
+      if (cleanupError) throw cleanupError
+      const { data, error: presenceError } = await context.admin.from('user_live_locations')
+        .select('user_id,latitude,longitude,accuracy_m,last_seen_at,location_updated_at')
+        .eq('sharing_enabled', true).gte('last_seen_at', cutoff).order('last_seen_at', { ascending: false })
+      if (presenceError) throw presenceError
+      return jsonResponse({ presence: data ?? [], refreshedAt: new Date().toISOString() })
+    }
     if (action !== 'overview' && action !== 'users') return jsonResponse({ error: 'Unsupported admin console action.' }, 400)
 
     const users = await loadUsers(context.admin)

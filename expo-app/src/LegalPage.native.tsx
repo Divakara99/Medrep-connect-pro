@@ -13,11 +13,11 @@ const privacySections: Section[] = [
   { title: '2. Information we collect', paragraphs: [
     'Account information includes your name, email address, authentication details and, when you provide it, mobile number. Your candidate profile may include city, state, education, skills, experience, preferences, biography and an optional profile photo.',
     'If you upload a resume, it is kept in private storage. Job activity can include saved vacancies, application history, the selected communication channel and access-unlock timestamps. Support tickets and replies are retained so we can handle your request. Payment providers send us transaction references and status so we can verify a pass; we do not receive or store your full card number, bank password, UPI PIN or OTP.',
-    'We also receive limited technical and security information needed to operate the app, such as authentication events, device/app diagnostics and service logs.',
+    'We also receive limited technical and security information needed to operate the app, such as authentication events, device/app diagnostics and service logs. Live location is optional: only after you choose Share and grant foreground location permission, the app sends your current coordinates while it is open. Administrators can view that current location while it is being shared. We store one latest point, not a location history, and stale shares are automatically deleted after 90 seconds without an update.'
   ] },
   { title: '3. How we use information', paragraphs: [
     'We use account and profile information to operate your account, show your saved jobs and applications, support your job search, prevent misuse, verify paid access and respond to support requests. We do not sell personal information.',
-    'Your profile stays associated with your account. It is not published as a public profile or automatically sent to every employer.',
+    'Your profile stays associated with your account. It is not published as a public profile or automatically sent to every employer. If you opt in to live location sharing, the current point is used only to show an online, sharing user in the MFA-protected administrator console. Location sharing is foreground-only and can be stopped in Account → Profile.'
   ] },
   { title: '4. Phone and email in job applications', paragraphs: [
     'When you choose WhatsApp, call or email for a vacancy, the app opens the corresponding app on your device. WhatsApp and email messages are prefilled for you to review; you choose whether to send them. A call opens your phone dialer. A completed email or WhatsApp application message may include the profile details shown in the composer and is sent directly to that vacancy’s hiring contact by your device.',

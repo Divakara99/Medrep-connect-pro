@@ -1445,9 +1445,13 @@ const VERDICT_COLOR: Record<AiVerdict, 'green' | 'amber' | 'slate'> = {
 
 function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[]; error: string | null; onMutate: () => void }) {
   const [reply, setReply] = useState<Record<string, string>>({})
+  const [statusFilter, setStatusFilter] = useState<'pending' | 'resolved' | 'all'>('pending')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const openCount = requests.filter((r) => r.status !== 'resolved').length
+  const pendingRequests = requests.filter((r) => r.status !== 'resolved')
+  const resolvedRequests = requests.filter((r) => r.status === 'resolved')
+  const visibleRequests = statusFilter === 'pending' ? pendingRequests : statusFilter === 'resolved' ? resolvedRequests : requests
+  const openCount = pendingRequests.length
 
   async function change(r: SupportRequest, status: SupportStatus, text?: string) {
     setBusyId(r.id)
@@ -1465,7 +1469,10 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 className="text-lg font-bold text-slate-900">Refund &amp; support requests ({openCount} open · {requests.length} total)</h2>
+        <h2 className="text-lg font-bold text-slate-900">Refund &amp; support requests ({openCount} pending · {resolvedRequests.length} resolved)</h2>
+      </div>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Ticket status filter">
+        {([['pending', `Pending · ${pendingRequests.length}`], ['resolved', `Resolved · ${resolvedRequests.length}`], ['all', `All · ${requests.length}`]] as const).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={statusFilter === value} onClick={() => setStatusFilter(value)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${statusFilter === value ? 'bg-blue-700 text-white' : 'bg-blue-50 text-blue-800'}`}>{label}</button>)}
       </div>
       {error && (supportRequestsSetupMissing(error) ? (
         // The table is created by supabase/support_requests.sql. A missing
@@ -1482,10 +1489,10 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
         <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-900">{error}</p>
       ))}
       {actionError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-900">{actionError}</p>}
-      {requests.length === 0 ? (
-        <Card className="p-8 text-center text-sm text-slate-500">No refund or support requests yet. Requests raised from AI Help appear here.</Card>
+      {visibleRequests.length === 0 ? (
+        <Card className="p-8 text-center text-sm text-slate-500">{requests.length === 0 ? 'No refund or support requests yet. Requests raised from AI Help appear here.' : `No ${statusFilter} tickets.`}</Card>
       ) : (
-        requests.map((r) => {
+        visibleRequests.map((r) => {
           const payment = r.paymentId ? getPayments().find((p) => p.id === r.paymentId) : undefined
           const busy = busyId === r.id
           return (
@@ -1500,6 +1507,10 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
                 </div>
                 <div className="text-xs text-slate-500">
                   {requestName(r)} · {requestEmail(r)} · {String(r.details.phone ?? '—')} · {new Date(r.createdAt).toLocaleString('en-IN')}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {requestEmail(r) !== '—' && <a className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800" href={`mailto:${encodeURIComponent(requestEmail(r))}?subject=${encodeURIComponent(`Re: ${r.subject} [Ticket #${ticketNumber(r.id)}]`)}&body=${encodeURIComponent(`Hello ${requestName(r)},\n\nI am following up on your support ticket #${ticketNumber(r.id)}.\n\nTicket: ${r.subject}\nYour message: ${r.message}\nCurrent status: ${r.status.replace('_', ' ')}\n\nRegards,\nMedRep Connect Pro Support`)}`}>Email user</a>}
+                  {typeof r.details.phone === 'string' && r.details.phone.trim() && <a className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800" href={`tel:${r.details.phone.replace(/[^+\\d]/g, '')}`}>Call user</a>}
                 </div>
               </div>
               {r.reasonCode && <div className="text-xs text-slate-700">Reason: {reasonLabel(r.reasonCode)}</div>}

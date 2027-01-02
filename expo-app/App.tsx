@@ -20,6 +20,7 @@ import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import * as Crypto from 'expo-crypto'
 import * as ImagePicker from 'expo-image-picker'
+import * as Location from 'expo-location'
 import { NativeContentAds, watchRewardedUnlock } from './src/NativeAds'
 // Use the full administrator portal in the Expo web preview too. The generic
 // platform fallback is only a lightweight redirect placeholder.
@@ -238,6 +239,13 @@ export default function App() {
   const [jobFilters, setJobFilters] = useState<JobFilterSelection>(EMPTY_JOB_FILTERS)
   const [profile, setProfile] = useState<Profile>({})
   const [profileBusy, setProfileBusy] = useState(false)
+  const [locationSharing, setLocationSharing] = useState(false)
+  const [locationShareBusy, setLocationShareBusy] = useState(false)
+  const [sharedCoordinates, setSharedCoordinates] = useState<string | null>(null)
+  const locationSubscription = useRef<Location.LocationSubscription | null>(null)
+  const locationHeartbeat = useRef<ReturnType<typeof setInterval> | null>(null)
+  const lastSharedLocation = useRef<{ latitude: number; longitude: number; accuracy: number | null } | null>(null)
+  const locationPromptedUser = useRef<string | null>(null)
   const [resumes, setResumes] = useState<ResumeRecord[]>([])
   const [resumeBusy, setResumeBusy] = useState(false)
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
@@ -265,6 +273,78 @@ export default function App() {
     catch (error) { setJobsError(error instanceof Error ? error.message : 'Vacancies could not be loaded.') }
     finally { setJobsLoading(false); setRefreshing(false) }
   }, [])
+
+  const writeLiveLocation = useCallback(async (location: { latitude: number; longitude: number; accuracy: number | null }) => {
+    const userId = session?.user.id
+    if (!userId || isAdministratorSession(session) || AppState.currentState !== 'active') return
+    lastSharedLocation.current = location
+    const now = new Date().toISOString()
+    const { error } = await supabase.from('user_live_locations').upsert({
+      user_id: userId, sharing_enabled: true, latitude: location.latitude, longitude: location.longitude,
+      accuracy_m: location.accuracy, last_seen_at: now, location_updated_at: now,
+    }, { onConflict: 'user_id' })
+    if (error) throw error
+    setSharedCoordinates(`${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`)
+  }, [session])
+
+  const stopLocationSharing = useCallback(async () => {
+    const userId = session?.user.id
+    locationSubscription.current?.remove(); locationSubscription.current = null
+    if (locationHeartbeat.current) clearInterval(locationHeartbeat.current)
+    locationHeartbeat.current = null
+    lastSharedLocation.current = null
+    setLocationSharing(false); setSharedCoordinates(null)
+    if (userId && !isAdministratorSession(session)) {
+      const { error } = await supabase.from('user_live_locations').update({ sharing_enabled: false, latitude: null, longitude: null, accuracy_m: null, last_seen_at: new Date(0).toISOString(), location_updated_at: null }).eq('user_id', userId)
+      if (error) Alert.alert('Could not stop sharing', error.message)
+    }
+  }, [session])
+
+  const startLocationSharing = useCallback(async () => {
+    const userId = session?.user.id
+    if (!userId || isAdministratorSession(session)) return
+    setLocationShareBusy(true)
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync()
+      if (!permission.granted) { Alert.alert('Location sharing is off', 'Allow location access while using the app if you want administrators to see your live location.'); return }
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+      await writeLiveLocation({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy })
+      locationSubscription.current?.remove()
+      locationSubscription.current = await Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, timeInterval: 30_000, distanceInterval: 50 }, (next) => {
+        if (AppState.currentState === 'active') void writeLiveLocation({ latitude: next.coords.latitude, longitude: next.coords.longitude, accuracy: next.coords.accuracy }).catch((error) => console.warn('Live location update failed.', error))
+      })
+      if (locationHeartbeat.current) clearInterval(locationHeartbeat.current)
+      locationHeartbeat.current = setInterval(() => {
+        const last = lastSharedLocation.current
+        if (last && AppState.currentState === 'active') void writeLiveLocation(last).catch((error) => console.warn('Live presence heartbeat failed.', error))
+      }, 30_000)
+      setLocationSharing(true)
+    } catch (cause) { Alert.alert('Location unavailable', cause instanceof Error ? cause.message : 'Could not get your current location.') }
+    finally { setLocationShareBusy(false) }
+  }, [session, writeLiveLocation])
+
+  useEffect(() => {
+    const userId = session?.user.id
+    if (!userId || isAdministratorSession(session) || authLoading || accessChecking || accountBlocked) return
+    if (locationPromptedUser.current === userId) return
+    locationPromptedUser.current = userId
+    Alert.alert('Optional live location sharing', 'If you choose to share, administrators can see your current location while you are using the app. Sharing is optional, foreground-only, and you can stop it from your profile at any time. We do not keep a location history.', [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Share while using app', onPress: () => { void startLocationSharing() } },
+    ])
+  }, [session, authLoading, accessChecking, accountBlocked, startLocationSharing])
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        locationSubscription.current?.remove(); locationSubscription.current = null
+        if (locationHeartbeat.current) clearInterval(locationHeartbeat.current)
+        locationHeartbeat.current = null
+      } else if (locationSharing && session?.user.id) {
+        void startLocationSharing()
+      }
+    })
+    return () => subscription.remove()
+  }, [locationSharing, session?.user.id, startLocationSharing])
 
   const verifyAccountAccess = useCallback(async (nextSession: Session | null) => {
     if (!nextSession || nextSession.user.app_metadata?.role === 'admin') {
@@ -319,6 +399,16 @@ export default function App() {
     })
     return () => { mounted = false; listener.subscription.unsubscribe(); appState.remove() }
   }, [verifyAccountAccess, refreshJobs])
+
+  useEffect(() => {
+    const userId = session?.user.id
+    return () => {
+      locationSubscription.current?.remove(); locationSubscription.current = null
+      if (locationHeartbeat.current) clearInterval(locationHeartbeat.current)
+      locationHeartbeat.current = null
+      if (userId) void supabase.from('user_live_locations').update({ sharing_enabled: false, latitude: null, longitude: null, accuracy_m: null, last_seen_at: new Date(0).toISOString(), location_updated_at: null }).eq('user_id', userId)
+    }
+  }, [session?.user.id])
 
   useEffect(() => {
     if (!session || session.user.app_metadata?.role === 'admin') {
@@ -841,7 +931,7 @@ Job description: ${job.description}` : '', '',
         {accountPanel === 'main' && tab === 'account' && <AccountHub email={session.user.email ?? ''} name={profile.full_name || ''} photoUrl={photoUrl} subscribedUntil={subscribedUntil} onProfile={() => setAccountPanel('profile')} onMyVacancies={() => setAccountPanel('myVacancies')} onSavedJobs={() => setAccountPanel('savedJobs')} onSupport={() => { setAccountPanel('support'); void openRequests() }} onPlans={() => { setAccountPanel('plans'); void Promise.all([loadPlans(), loadEntitlement()]) }} onPrivacy={() => setAccountPanel('privacy')} onTerms={() => setAccountPanel('terms')} onSignOut={() => { void supabase.auth.signOut() }} />}
         {accountPanel === 'myVacancies' && tab === 'account' && <MyPostedVacanciesScreen onChanged={() => { void refreshJobs() }} />}
         {accountPanel === 'savedJobs' && tab === 'account' && <SavedJobsPanel jobs={jobs} savedJobIds={savedJobIds} onToggleSaved={toggleSavedJob} onSelect={setSelectedJob} />}
-        {accountPanel === 'profile' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume }} />}
+        {accountPanel === 'profile' && tab === 'account' && <AccountScreen {...{ profile, setProfile, saveProfile, profileBusy, onSignOut: () => { void supabase.auth.signOut() }, email: session.user.email ?? '', resumes, resumeBusy, photoUrl, photoBusy, onPickPhoto: pickProfilePhoto, onUploadResume: pickResume, onOpenResume: openResume, onRemoveResume: removeResume, locationSharing, locationShareBusy, sharedCoordinates, onStartLocationSharing: () => { void startLocationSharing() }, onStopLocationSharing: () => { void stopLocationSharing() } }} />}
         {accountPanel === 'support' && tab === 'account' && <SupportScreen rows={requests} loading={panelBusy} onRefresh={() => void openRequests()} onCreate={submitSupportTicket} />}
         {accountPanel === 'plans' && tab === 'account' && <PlansScreen plans={plans} loading={plansLoading || entitlementLoading} error={plansError} entitlementError={entitlementError} userId={session.user.id} subscribedUntil={subscribedUntil} onActivated={() => { void refreshJobs(); void loadEntitlement() }} />}
         {accountPanel === 'privacy' && tab === 'account' && <LegalPage kind="privacy" />}
@@ -1093,7 +1183,7 @@ function JobSheet({ job, onClose, onApply, onWatchAd, adBusy, onViewPlans, }: { 
   </Modal>
 }
 
-function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<React.SetStateAction<Profile>>; saveProfile: () => void; profileBusy: boolean; onSignOut: () => void; email: string; resumes: ResumeRecord[]; resumeBusy: boolean; photoUrl: string | null; photoBusy: boolean; onPickPhoto: () => void; onUploadResume: () => void; onOpenResume: (resume: ResumeRecord) => void; onRemoveResume: (resume: ResumeRecord) => void }) {
+function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<React.SetStateAction<Profile>>; saveProfile: () => void; profileBusy: boolean; onSignOut: () => void; email: string; resumes: ResumeRecord[]; resumeBusy: boolean; photoUrl: string | null; photoBusy: boolean; onPickPhoto: () => void; onUploadResume: () => void; onOpenResume: (resume: ResumeRecord) => void; onRemoveResume: (resume: ResumeRecord) => void; locationSharing: boolean; locationShareBusy: boolean; sharedCoordinates: string | null; onStartLocationSharing: () => void; onStopLocationSharing: () => void }) {
   const [deleteRequestReason, setDeleteRequestReason] = useState('')
   const [deleteRequestStatus, setDeleteRequestStatus] = useState('')
   const [deleteRequestBusy, setDeleteRequestBusy] = useState(false)
@@ -1175,6 +1265,11 @@ function AccountScreen(props: { profile: Profile; setProfile: React.Dispatch<Rea
         </Pressable>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text style={{ color: C.ink, fontSize: 14, fontWeight: '900' }} numberOfLines={1}>{props.profile.full_name || 'Your profile'}</Text><Text style={s.muted} numberOfLines={1}>{props.email}</Text></View>
         <Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Profile editing enabled' : 'Edit profile'} onPress={() => setEditing((value) => !value)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: editing ? '#e8f7ef' : C.white }}><Ionicons name={editing ? 'checkmark-outline' : 'create-outline'} size={18} color={editing ? C.green : C.ink}/></Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: '#e0e5eb' }}>
+        <Ionicons name="location-outline" size={19} color={props.locationSharing ? C.green : C.muted}/>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text style={{ color: C.ink, fontSize: 10, fontWeight: '800' }}>Live location sharing</Text><Text style={{ color: C.muted, fontSize: 9 }}>{props.locationSharing ? `Shared with admins while app is open · ${props.sharedCoordinates ?? 'Locating…'}` : 'Off · optional and foreground-only'}</Text></View>
+        <Pressable accessibilityRole="button" disabled={props.locationShareBusy} onPress={props.locationSharing ? props.onStopLocationSharing : props.onStartLocationSharing} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 9, backgroundColor: props.locationSharing ? '#fff1f0' : C.pale, opacity: props.locationShareBusy ? 0.55 : 1 }}><Text style={{ color: props.locationSharing ? C.red : C.brand, fontSize: 9, fontWeight: '800' }}>{props.locationShareBusy ? 'Working…' : props.locationSharing ? 'Stop' : 'Share'}</Text></Pressable>
       </View>
       <View style={{ gap: 8, padding: 10, borderRadius: 14, backgroundColor: C.white, borderWidth: 1, borderColor: '#e0e5eb' }}>
         <Text style={{ color: C.ink, fontSize: 12, fontWeight: '800' }}>Resume &amp; Documents</Text>

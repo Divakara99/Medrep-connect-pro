@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const sql = await readFile(new URL('../supabase/user_live_locations.sql', import.meta.url), 'utf8')
+const edge = await readFile(new URL('../supabase/functions/admin-mobile-console/index.ts', import.meta.url), 'utf8')
+const app = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
+const admin = await readFile(new URL('../expo-app/AdminPortal.native.tsx', import.meta.url), 'utf8')
+const privacy = await readFile(new URL('../expo-app/src/LegalPage.native.tsx', import.meta.url), 'utf8')
+const webPrivacy = await readFile(new URL('../public/privacy-policy.html', import.meta.url), 'utf8')
+
+assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.user_live_locations/, 'location sharing has a dedicated table')
+assert.match(sql, /ALTER TABLE public\.user_live_locations ENABLE ROW LEVEL SECURITY/, 'location data is protected by RLS')
+assert.match(sql, /USING \(user_id = \(SELECT auth\.uid\(\)\)\)/, 'users can only read their own sharing row')
+assert.match(sql, /WITH CHECK \(user_id = \(SELECT auth\.uid\(\)\)\)/, 'users can only write their own sharing row')
+assert.match(sql, /One row per user is overwritten on each update; there is no location history/, 'the schema stores current location only, not a location trail')
+assert.match(edge, /const context = await requireAdmin\(request\)[\s\S]*if \(action === 'presence'\)/, 'the presence endpoint sits behind the admin auth gate')
+assert.match(edge, /sharing_enabled', true\)\.gte\('last_seen_at', cutoff\)/, 'admins only receive fresh, actively shared locations')
+assert.match(edge, /user_live_locations'\)\.delete\(\)\.lt\('last_seen_at', cutoff\)/, 'stale location rows are purged')
+assert.match(app, /Optional live location sharing[\s\S]*Sharing is optional, foreground-only[\s\S]*Not now[\s\S]*Share while using app/, 'sharing requires a clear foreground-only user opt-in')
+assert.match(app, /requestForegroundPermissionsAsync\(\)/, 'the OS asks for foreground location permission after opt-in')
+assert.match(app, /onStopLocationSharing: \(\) => \{ void stopLocationSharing\(\) \}/, 'users can stop location sharing in their profile')
+assert.match(admin, /action: 'presence'/, 'admin dashboard polls the protected live-presence endpoint')
+assert.match(admin, /setInterval\(\(\) => \{ void refreshLiveLocations\(\) \}, 15_000\)/, 'live presence refreshes while the admin Overview or Users view is open')
+assert.match(admin, /Online live users/, 'admin overview shows the number of opt-in online users')
+assert.match(admin, /Sharing location /, 'the admin user list shows current coordinates only while shared')
+assert.match(privacy, /Live location is optional[\s\S]*90 seconds/, 'the app privacy policy discloses opt-in and location retention')
+assert.match(privacy, /Location sharing is foreground-only/, 'the app privacy policy discloses foreground-only sharing')
+assert.match(webPrivacy, /Optional live location sharing[\s\S]*administrators only[\s\S]*90 seconds[\s\S]*background location access/, 'the published privacy policy discloses location visibility, opt-in, and limits')
+
+console.log('live locations: explicit foreground opt-in, own-row RLS, admin MFA gate, stale cleanup, stop-sharing, and live admin view passed')
