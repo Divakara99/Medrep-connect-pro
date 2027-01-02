@@ -306,7 +306,7 @@ export default function App() {
     setLocationShareBusy(true)
     try {
       const permission = await Location.requestForegroundPermissionsAsync()
-      if (!permission.granted) { Alert.alert('Location sharing is off', 'Allow location access while using the app if you want administrators to see your live location.'); return }
+      if (!permission.granted) return
       const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
       await writeLiveLocation({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy })
       locationSubscription.current?.remove()
@@ -328,10 +328,14 @@ export default function App() {
     if (!userId || isAdministratorSession(session) || authLoading || accessChecking || accountBlocked) return
     if (locationPromptedUser.current === userId) return
     locationPromptedUser.current = userId
-    Alert.alert('Optional live location sharing', 'If you choose to share, administrators can see your current location while you are using the app. Sharing is optional, foreground-only, and you can stop it from your profile at any time. We do not keep a location history.', [
-      { text: 'Not now', style: 'cancel' },
-      { text: 'Share while using app', onPress: () => { void startLocationSharing() } },
-    ])
+    // Ask Android directly on first signed-in app use instead of showing a
+    // second in-app consent sheet. If the user has already declined, do not
+    // keep prompting at every launch; they can enable sharing from Profile.
+    void Location.getForegroundPermissionsAsync().then((permission) => {
+      if (permission.granted || (permission.status === 'undetermined' && permission.canAskAgain)) {
+        void startLocationSharing()
+      }
+    }).catch(() => undefined)
   }, [session, authLoading, accessChecking, accountBlocked, startLocationSharing])
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
