@@ -87,20 +87,43 @@ export async function watchRewardedUnlock(userId: string, jobId: string): Promis
     })
     let earned = false
     let settled = false
-    const subscriptions = [
-      ad.addAdEventListener(RewardedAdEventType.LOADED, () => { void ad.show().catch((error) => finish(false, error instanceof Error ? error.message : 'The video could not be shown.')) }),
-      ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earned = true }),
-      ad.addAdEventListener(AdEventType.CLOSED, () => finish(earned, earned ? undefined : 'Watch the complete video to unlock contact details.')),
-      ad.addAdEventListener(AdEventType.ERROR, (error) => finish(false, error.message || 'No rewarded video is available right now.')),
-    ]
-    const timeout = setTimeout(() => finish(false, 'No rewarded video became available. Try again later.'), 30_000)
+    let started = false
+    let loadTimer: ReturnType<typeof setTimeout> | null = null
+    let showTimer: ReturnType<typeof setTimeout> | null = null
+    const subscriptions: Array<() => void> = []
+    function clearTimers() {
+      if (loadTimer) clearTimeout(loadTimer)
+      if (showTimer) clearTimeout(showTimer)
+      loadTimer = null
+      showTimer = null
+    }
     function finish(ok: boolean, error?: string) {
       if (settled) return
       settled = true
-      clearTimeout(timeout)
+      clearTimers()
       subscriptions.forEach((subscription) => subscription())
       resolve({ ok, error })
     }
+    subscriptions.push(
+      ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
+        if (started || settled) return
+        started = true
+        if (loadTimer) clearTimeout(loadTimer)
+        loadTimer = null
+        showTimer = setTimeout(() => finish(false, 'The video could not open. Please try again.'), 15_000)
+        void ad.show().catch((error) => finish(false, error instanceof Error ? error.message : 'The video could not be shown.'))
+      }),
+      ad.addAdEventListener(AdEventType.OPENED, () => {
+        // The ad has started. Never time out a viewer mid-video; wait for the
+        // user to finish or close this single rewarded ad.
+        if (showTimer) clearTimeout(showTimer)
+        showTimer = null
+      }),
+      ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => { earned = true }),
+      ad.addAdEventListener(AdEventType.CLOSED, () => finish(earned, earned ? undefined : 'Watch the complete video to unlock contact details.')),
+      ad.addAdEventListener(AdEventType.ERROR, (error) => finish(false, error.message || 'No rewarded video is available right now.')),
+    )
+    loadTimer = setTimeout(() => finish(false, 'No rewarded video became available. Try again later.'), 12_000)
     ad.load()
   })
 }
