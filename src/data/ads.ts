@@ -41,7 +41,7 @@ const REWARDED_SHOWED_EVENT = 'onRewardedVideoAdShowed'
  * The plugin is imported lazily so the website bundle never loads — let
  * alone initialises — any advertising SDK: on the web every function here is
  * a no-op. Ads follow the owner's rules:
- *   - adaptive banner on content screens for free AND subscribed users;
+ *   - compact standard banner on content screens for free AND subscribed users;
  *   - rewarded video only for free users, only to unlock one job's company
  *     name, and the unlock itself is granted exclusively by AdMob's
  *     server-side verification callback into our Edge Function — this file
@@ -307,7 +307,7 @@ async function showBannerOnce(margin: number): Promise<boolean> {
     const shown = await settleWithin(
       AdMob.showBanner({
         adId: ADMOB_BANNER_AD_UNIT_ID,
-        adSize: 'ADAPTIVE_BANNER' as BannerSize,
+        adSize: 'BANNER' as BannerSize,
         position: 'BOTTOM_CENTER' as BannerPosition,
         // Bottom margin lifts the native banner above a screen's own fixed
         // bottom bar (Account's Save/Logout bar) instead of covering it.
@@ -348,7 +348,7 @@ async function showBannerOnce(margin: number): Promise<boolean> {
 }
 
 /**
- * Show the adaptive banner, retrying a few times while the screen still wants
+ * Show the compact banner, retrying a few times while the screen still wants
  * it.
  *
  * A brand-new app often has no banner inventory for the first hours — AdMob

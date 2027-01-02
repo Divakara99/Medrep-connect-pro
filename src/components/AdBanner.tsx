@@ -3,7 +3,7 @@ import { hideBanner, showBanner } from '../data/ads'
 import { isAndroidApp } from '../data/platform'
 
 /**
- * Adaptive AdMob banner for content screens (Android app only).
+ * Compact standard-size AdMob banner for content screens (Android app only).
  *
  * The banner itself is a native overlay pinned to the bottom of the screen, so
  * this component only drives show/hide as screens mount and unmount. The space

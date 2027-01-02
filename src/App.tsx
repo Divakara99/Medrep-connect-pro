@@ -30,7 +30,7 @@ import { clearPaymentCache } from './data/payments'
 import { installBackGuard } from './data/backstack'
 import { useBackHandler } from './components/useBackHandler'
 import { AdBanner } from './components/AdBanner'
-import { adaptiveBannerHeightPx, bannerAllowedOnTab, rewardedUnlockOffered, type UnlockStage } from './data/adConfig'
+import { compactBannerHeightPx, bannerAllowedOnTab, rewardedUnlockOffered, type UnlockStage } from './data/adConfig'
 import { isAndroidApp } from './data/platform'
 import { adsDiagnostics, initAds, preloadRewardedUnlock, showRewardedUnlock, type RewardedOutcome } from './data/ads'
 import { pollForCompanyUnlock } from './data/companyUnlocks'
@@ -395,7 +395,7 @@ export default function App() {
     const apply = () => {
       // +8 px of breathing room, so a page's last line never touches the ad.
       const reserve = isAndroidApp() && bannerAllowedOnTab(nav.tab)
-        ? adaptiveBannerHeightPx(window.innerWidth) + 8
+        ? compactBannerHeightPx(window.innerWidth) + 8
         : 0
       document.documentElement.style.setProperty('--ad-reserve', `${reserve}px`)
     }
@@ -783,7 +783,7 @@ export default function App() {
         />
       )}
 
-      {/* AdMob adaptive banner: content screens only, Android app only.
+      {/* Compact AdMob banner: content screens only, Android app only.
           Plans is the payment screen and login/sign-up never reach this
           shell, so no ads ever appear there. The banner owns the very bottom
           edge of the screen on every tab; anything else that wants to be near

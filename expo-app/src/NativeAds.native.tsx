@@ -71,11 +71,10 @@ export function NativeContentAds({ enabled }: { enabled: boolean }) {
     retryTimer.current = setTimeout(() => setRequestKey((key) => key + 1), 60_000)
   }
   if (!enabled) return null
-  // An anchored adaptive banner requests a device-width fit. Resize the slot
-  // from the actual loaded dimensions so larger adaptive creatives are never
-  // clipped by the bottom navigation or safe area.
+  // Use the standard 320×50 banner, not a large/adaptive creative, so the
+  // bottom ad occupies only a short two-to-three-line strip on phones.
   return <View style={{ height: bannerHeight, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.LARGE_ANCHORED_ADAPTIVE_BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={({ height, responseInfo }) => { setBannerHeight(Math.max(56, height + 6)); console.info('[AdMob] Banner loaded:', { height, responseId: responseInfo?.responseId }); if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
+    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={({ height, responseInfo }) => { setBannerHeight(Math.max(56, height + 6)); console.info('[AdMob] Banner loaded:', { height, responseId: responseInfo?.responseId }); if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
   </View>
 }
 

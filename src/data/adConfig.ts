@@ -29,18 +29,13 @@ export function bannerAllowedOnTab(tab: string): boolean {
 }
 
 /**
- * How tall an adaptive banner is, in CSS pixels, for a given viewport width.
- *
- * The banner is a native view drawn ON TOP of the WebView, so web layout cannot
- * push it aside — the only way to keep a button out of its way is to reserve
- * the same strip of space the banner covers. Google's inline adaptive banner is
- * 50 dp tall per 320 dp of width, clamped to 32–90 dp, and in the Capacitor
- * WebView one CSS pixel is one dp, so this number can be used directly as a
- * layout reserve.
+ * Compact standard-banner height in CSS pixels. The Android native banner
+ * overlays the WebView, so reserve its 50 dp height plus a small gap. Standard
+ * banners remain a short two-to-three-line strip instead of growing with wide
+ * adaptive creatives.
  */
-export function adaptiveBannerHeightPx(viewportWidth: number): number {
-  const scaled = (Math.max(0, viewportWidth) / 320) * 50
-  return Math.max(32, Math.min(90, Math.round(scaled)))
+export function compactBannerHeightPx(_viewportWidth: number): number {
+  return 50
 }
 
 /**

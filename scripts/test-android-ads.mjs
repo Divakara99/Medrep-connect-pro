@@ -3,6 +3,7 @@ import {
   ADMOB_APP_ID,
   ADMOB_BANNER_AD_UNIT_ID,
   ADMOB_REWARDED_AD_UNIT_ID,
+  compactBannerHeightPx,
   bannerAllowedOnTab,
   rewardedUnlockOffered,
   unlockButtonLabel,
@@ -23,6 +24,8 @@ import { readFile, readdir } from 'node:fs/promises'
 assert.equal(ADMOB_APP_ID, 'ca-app-pub-3694622521401615~5426441207', 'real MedRep Pro AdMob app ID (matches AndroidManifest.xml)')
 assert.equal(ADMOB_BANNER_AD_UNIT_ID, 'ca-app-pub-3694622521401615/2527533866', 'real Banner home screen unit')
 assert.equal(ADMOB_REWARDED_AD_UNIT_ID, 'ca-app-pub-3694622521401615/4112078274', 'real Rewarded_unlockfeature unit')
+assert.equal(compactBannerHeightPx(360), 50, 'compact banner reserves 50 dp across phone widths')
+assert.equal(compactBannerHeightPx(800), 50, 'compact banner does not grow on wider screens')
 
 /**
  * app-ads.txt is what makes those units verifiable: AdMob crawls the developer
@@ -32,8 +35,10 @@ assert.equal(ADMOB_REWARDED_AD_UNIT_ID, 'ca-app-pub-3694622521401615/4112078274'
  * pin it against the app ID here instead of finding out from a report.
  */
 const expoAds = await readFile(new URL('../expo-app/src/NativeAds.native.tsx', import.meta.url), 'utf8')
-assert.match(expoAds, /BannerAdSize\.LARGE_ANCHORED_ADAPTIVE_BANNER/, 'Expo uses adaptive banner inventory')
-assert.match(expoAds, /setBannerHeight\(Math\.max\(56, height \+ 6\)\)/, 'the reserved slot grows to the exact loaded ad height without clipping')
+const capacitorAds = await readFile(new URL('../src/data/ads.ts', import.meta.url), 'utf8')
+assert.match(expoAds, /BannerAdSize\.BANNER/, 'Expo uses a compact standard-size banner')
+assert.match(capacitorAds, /adSize: 'BANNER'/, 'legacy Capacitor client uses the same compact standard banner')
+assert.match(expoAds, /setBannerHeight\(Math\.max\(56, height \+ 6\)\)/, 'the standard banner stays in a compact reserved slot')
 assert.match(expoAds, /onAdLoaded=/, 'Expo banner confirms a loaded ad instead of showing only an empty reserved slot')
 assert.match(expoAds, /onAdFailedToLoad=\{retryAfterFailure\}/, 'Expo banner surfaces SDK/no-fill errors and schedules a retry')
 assert.match(expoAds, /setRequestKey\(\(key\) => key \+ 1\)/, 'Expo banner retries later after temporary no-fill or consent initialization failure')
