@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import MobileAds, { AdsConsent, BannerAd, BannerAdSize, RewardedAd, RewardedAdEventType, AdEventType } from 'react-native-google-mobile-ads'
 
@@ -48,33 +48,21 @@ async function prepareAds(): Promise<boolean> {
 
 export function NativeContentAds({ enabled }: { enabled: boolean }) {
   const [ready, setReady] = useState(false)
-  const [bannerHeight, setBannerHeight] = useState(56)
-  const [requestKey, setRequestKey] = useState(0)
-  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     let alive = true
-    if (enabled) void prepareAds().then((ok) => {
-      if (!alive) return
-      setReady(ok)
-      if (!ok) retryTimer.current = setTimeout(() => setRequestKey((key) => key + 1), 60_000)
-    })
-    return () => {
-      alive = false
-      if (retryTimer.current) clearTimeout(retryTimer.current)
-      retryTimer.current = null
-    }
-  }, [enabled, requestKey])
-  function retryAfterFailure(error: Error & { code?: string; domain?: string; reason?: string; phase?: string; responseInfo?: unknown }) {
+    if (enabled) void prepareAds().then((ok) => { if (alive) setReady(ok) })
+    return () => { alive = false }
+  }, [enabled])
+  function reportBannerFailure(error: Error & { code?: string; domain?: string; reason?: string; phase?: string; responseInfo?: unknown }) {
+    // Keep the standard banner slot fixed; remount loops/no-fill retries can
+    // shift the feed and were a source of visible flicker during navigation.
     console.warn('[AdMob] Banner request failed:', { message: error.message, code: error.code, domain: error.domain, reason: error.reason, phase: error.phase, responseInfo: error.responseInfo })
-    if (retryTimer.current) clearTimeout(retryTimer.current)
-    // Retry a no-fill/transient error later, without rapidly hammering AdMob.
-    retryTimer.current = setTimeout(() => setRequestKey((key) => key + 1), 60_000)
   }
   if (!enabled) return null
   // Use the standard 320×50 banner, not a large/adaptive creative, so the
   // bottom ad occupies only a short two-to-three-line strip on phones.
-  return <View style={{ height: bannerHeight, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
-    {ready ? <BannerAd key={requestKey} unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={({ height, responseInfo }) => { setBannerHeight(Math.max(56, height + 6)); console.info('[AdMob] Banner loaded:', { height, responseId: responseInfo?.responseId }); if (retryTimer.current) clearTimeout(retryTimer.current); retryTimer.current = null }} onAdFailedToLoad={retryAfterFailure} /> : null}
+  return <View style={{ height: 56, flexShrink: 0, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
+    {ready ? <BannerAd unitId={AD_BANNER_UNIT} size={BannerAdSize.BANNER} requestOptions={{ requestNonPersonalizedAdsOnly: true }} onAdLoaded={({ height, responseInfo }) => { console.info('[AdMob] Banner loaded:', { height, responseId: responseInfo?.responseId }) }} onAdFailedToLoad={reportBannerFailure} /> : null}
   </View>
 }
 

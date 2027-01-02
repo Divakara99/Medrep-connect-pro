@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
@@ -6,7 +6,6 @@ import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { strToU8, zipSync } from 'fflate'
 import * as Location from 'expo-location'
-import { APP_VERSION_LABEL } from './src/appVersion'
 import { supabase } from './src/supabase'
 import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, isVacancyCategory, type VacancyCategory, type VacancyField } from '../src/data/vacancyCategories'
 const navy = '#172554', blue = '#1D4ED8', actionBlue = '#2563EB', muted = '#64748b', line = '#e2e8f0', red = '#b42318'
@@ -197,6 +196,8 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const [planDraft, setPlanDraft] = useState<ConsolePlan | null>(null)
   const [vacancyDraft, setVacancyDraft] = useState<ConsoleVacancy | null>(null)
   const [vacancyFormErrors, setVacancyFormErrors] = useState<Record<string, string>>({})
+  const [vacancySaving, setVacancySaving] = useState(false)
+  const vacancySavingRef = useRef(false)
   const [vacancyOptionalOpen, setVacancyOptionalOpen] = useState(false)
   const [vacancyCategoryOpen, setVacancyCategoryOpen] = useState(false)
   const [selectedUser, setSelectedUser] = useState<ConsoleUser | null>(null)
@@ -287,10 +288,10 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     return () => clearInterval(timer)
   }, [autoRefresh, loading, busy, reload])
 
-  async function run(labelText: string, action: () => any, successText: string) {
+  async function run(labelText: string, action: () => any, successText: string): Promise<boolean> {
     setBusy(true); setError(''); setNotice('')
-    try { const result = await action(); if (result?.error) throw result.error; await reload(); setNotice(successText) }
-    catch (cause) { setError(await getReadableError(cause, `${labelText} failed.`)) }
+    try { const result = await action(); if (result?.error) throw result.error; await reload(); setNotice(successText); return true }
+    catch (cause) { setError(await getReadableError(cause, `${labelText} failed.`)); return false }
     finally { setBusy(false) }
   }
   function confirmDanger(title: string, message: string, action: () => void) {
@@ -324,21 +325,31 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     const reply = (ticketReply[ticket.id] ?? ticket.admin_reply ?? '').trim()
     await run('Update ticket', () => supabase.rpc('admin_update_support_request', { p_id: ticket.id, p_status: status, p_reply: reply || null }), 'Ticket updated and reply saved.')
   }
-  async function contactTicketUser(ticket: ConsoleTicket, channel: 'email' | 'call') {
+  async function contactTicketUser(ticket: ConsoleTicket, channel: 'email' | 'call' | 'whatsapp') {
     const user = users.find((item) => item.id === ticket.user_id)
     if (!user) { setError('The ticket raiser could not be matched to a Supabase user record. Refresh and try again.'); return }
     const ticketNo = ticket.id.replace(/-/g, '').slice(-5).toUpperCase()
-    const ticketTitle = ticket.subject.replace(/expo app/gi, 'MedRep Pro app')
+    const ticketTitle = ticket.subject.replace(/expo app/gi, 'MedRep Connect Pro app')
     const subject = `Re: ${ticketTitle} [Ticket #${ticketNo}]`
-    const body = `Hello ${user.name || 'there'},\n\nI am following up on your support ticket #${ticketNo}, submitted in the MedRep Pro app.\n\nTicket: ${ticketTitle}\nYour message: ${ticket.message}\nCurrent status: ${ticket.status.replace('_', ' ')}\n\nRegards,\nMedRep Pro Support`
-    const rawPhone = user.phone.trim()
-    if (channel === 'call' && !rawPhone) { setError('No phone number is available for this ticket raiser.'); return }
-    if (channel === 'email' && !user.email.trim()) { setError('No email address is available for this ticket raiser.'); return }
+    const adminReply = (ticketReply[ticket.id] ?? ticket.admin_reply ?? '').trim()
+    const body = `Hello ${user.name || 'there'},\n\nThank you for contacting MedRep Connect Pro support. We are following up on ticket #${ticketNo}.\nApp: MedRep Connect Pro\nTicket subject: ${ticketTitle}\nYour message: ${ticket.message}\nCurrent status: ${ticket.status.replace('_', ' ')}\nAdmin reply / note: ${adminReply || 'We have received your request and will follow up shortly.'}\n\nRegards,\nMedRep Connect Pro Support`
+    const rawPhone = String(user.phone ?? '').trim()
+    if ((channel === 'call' || channel === 'whatsapp') && !rawPhone) { setError('No phone number is available for this ticket raiser.'); return }
+    if (channel === 'email' && !String(user.email ?? '').trim()) { setError('No email address is available for this ticket raiser.'); return }
+    const phoneWithoutFormatting = rawPhone.replace(/[\s()-]/g, '')
+    let digits = phoneWithoutFormatting.replace(/\D/g, '')
+    if (digits.startsWith('00')) digits = digits.slice(2)
+    if (digits.length === 10) digits = `91${digits}`
+    const hasInternationalCountryCode = phoneWithoutFormatting.startsWith('+') || phoneWithoutFormatting.startsWith('00') || digits.startsWith('91')
+    const validWhatsAppNumber = digits.length >= 11 && digits.length <= 15 && hasInternationalCountryCode
     const url = channel === 'email'
-      ? `mailto:${encodeURIComponent(user.email.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
-      : `tel:${rawPhone.replace(/[^+\d]/g, '')}`
+      ? `mailto:${encodeURIComponent(String(user.email ?? '').trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+      : channel === 'whatsapp'
+        ? validWhatsAppNumber ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}` : ''
+        : `tel:${rawPhone.replace(/[^+\d]/g, '')}`
+    if (!url) { setError('This phone number is not valid for WhatsApp. Use a 10-digit Indian number or a country-code number.'); return }
     try { await Linking.openURL(url) }
-    catch { setError(channel === 'email' ? 'The email app could not be opened.' : 'The phone dialer could not be opened.') }
+    catch { setError(channel === 'email' ? 'The email app could not be opened.' : channel === 'whatsapp' ? 'WhatsApp could not be opened.' : 'The phone dialer could not be opened.') }
   }
   async function savePlan() {
     if (!planDraft) return
@@ -362,51 +373,77 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   }
 
   async function saveVacancy() {
-    if (!vacancyDraft) return
+    if (!vacancyDraft || vacancySavingRef.current || busy) return
     const item = vacancyDraft
     const raw = { ...item.data }
     const category: VacancyCategory = isVacancyCategory(String(raw.category ?? '')) ? String(raw.category) as VacancyCategory : VACANCY_CATEGORIES[0]
     const config = CATEGORY_FIELDS[category]
+    const allCategoryFields = [...config.required, ...config.optional]
+    const hqField = allCategoryFields.find((field) => ['hq', 'regional_hq', 'base_location'].includes(field.key))
+    const storedHqValue = hqField ? raw[hqField.key] ?? (raw.meta as Record<string, unknown> | undefined)?.[hqField.key] : undefined
+    const hqValues = hqField
+      ? (Array.isArray(storedHqValue) ? storedHqValue : String(storedHqValue ?? '').split(/[\n,;]/))
+          .map((value) => String(value ?? '').trim())
+      : []
     const nextErrors: Record<string, string> = {}
     for (const field of [...UNIVERSAL_REQUIRED, ...config.required]) {
+      if (field.key === hqField?.key) continue
       const value = String(raw[field.key] ?? (raw.meta as Record<string, unknown> | undefined)?.[field.key] ?? '').trim()
       if (!value) nextErrors[field.key] = `${field.label} is required.`
       if (field.key === 'phone' && !/^\+?[0-9 ()-]{10,18}$/.test(value)) nextErrors.phone = 'Enter a valid phone number.'
     }
+    if (hqField && (!hqValues.length || hqValues.some((value) => !value))) nextErrors[hqField.key] = `${hqField.label} is required for every row. Remove blank HQ rows or enter a value.`
     const optional = [...new Map([...UNIVERSAL_OPTIONAL, ...config.optional].map((field) => [field.key, field])).values()]
     for (const field of optional) if (field.kind === 'email') {
       const value = String(raw[field.key] ?? (raw.meta as Record<string, unknown> | undefined)?.[field.key] ?? '').trim()
       if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) nextErrors[field.key] = 'Enter a valid email address.'
     }
+    if (hqValues.some((value) => /[\n,;]/.test(value))) nextErrors[hqField?.key ?? 'hq'] = 'Enter each HQ as a separate row.'
+    if (new Set(hqValues.map((value) => value.toLowerCase())).size !== hqValues.length) nextErrors[hqField?.key ?? 'hq'] = 'Remove duplicate HQ rows.'
     setVacancyFormErrors(nextErrors)
     if (Object.keys(nextErrors).length) { setError('Complete the highlighted required vacancy fields.'); return }
-    const user = await supabase.auth.getUser()
-    const userId = user.data.user?.id
-    let posterName = email.split('@')[0] || 'Administrator'
-    if (userId) {
-      const { data: account } = await supabase.from('user_accounts').select('name').eq('user_id', userId).maybeSingle()
-      if (typeof account?.name === 'string' && account.name.trim()) posterName = account.name.trim()
-    }
-    const id = item.id.trim() || `admin-${Date.now()}`
-    const allDynamic = [...config.required, ...config.optional]
-    const meta = Object.fromEntries(allDynamic.map((field) => [field.key, raw[field.key] ?? (raw.meta as Record<string, unknown> | undefined)?.[field.key] ?? '']))
-    const core = Object.fromEntries(UNIVERSAL_REQUIRED.map((field) => [field.key, String(raw[field.key] ?? '').trim()]))
-    const emailValue = String(raw.email ?? (raw.meta as Record<string, unknown> | undefined)?.email ?? '').trim().toLowerCase()
-    const location = String(meta.city ?? meta.base_location ?? meta.location ?? '').trim()
-    const data = {
-      ...raw, ...core, category, job_title: core.job_title, title: core.job_title,
-      contact_name: core.contact_name, manager: core.contact_name, phone: core.phone, contact: core.phone,
-      email: emailValue, managerEmail: emailValue,
-      company: String(meta.company_name ?? '').trim(), location, hq: String(meta.hq ?? meta.regional_hq ?? '').trim(),
-      division: String(meta.division ?? '').trim(), salary: String(meta.salary ?? '').trim(),
-      description: String(meta.job_description ?? '').trim(), vacancyCount: String(meta.no_of_vacancies ?? '').trim(),
-      meta, postedBy: String(raw.postedBy ?? '').trim() || posterName, postedAt: raw.postedAt ?? Date.now(),
-    }
-    const request = item.id
-      ? supabase.from('vacancies').update({ data, status: item.status === 'pending_approval' ? 'active' : item.status || 'active', synced_at: new Date().toISOString() }).eq('id', id)
-      : supabase.from('vacancies').insert({ id, data, status: 'active', expires_at: new Date(Date.now() + 90 * 86400000).toISOString(), synced_at: new Date().toISOString() })
-    await run('Save vacancy', () => request, 'Vacancy saved and active.')
-    setVacancyDraft(null); setVacancyFormErrors({}); setVacancyOptionalOpen(false)
+    vacancySavingRef.current = true
+    setVacancySaving(true)
+    try {
+      const user = await supabase.auth.getUser()
+      const userId = user.data.user?.id
+      let posterName = email.split('@')[0] || 'Administrator'
+      if (userId) {
+        const { data: account } = await supabase.from('user_accounts').select('name').eq('user_id', userId).maybeSingle()
+        if (typeof account?.name === 'string' && account.name.trim()) posterName = account.name.trim()
+      }
+      const allDynamic = [...config.required, ...config.optional]
+      const meta = Object.fromEntries(allDynamic.map((field) => [field.key, field.key === hqField?.key ? hqValues[0] ?? '' : raw[field.key] ?? (raw.meta as Record<string, unknown> | undefined)?.[field.key] ?? '']))
+      const core = Object.fromEntries(UNIVERSAL_REQUIRED.map((field) => [field.key, String(raw[field.key] ?? '').trim()]))
+      const emailValue = String(raw.email ?? (raw.meta as Record<string, unknown> | undefined)?.email ?? '').trim().toLowerCase()
+      const makeData = (hqValue?: string) => {
+        const rowMeta = { ...meta, ...(hqField ? { [hqField.key]: hqValue ?? '' } : {}) }
+        const location = String(rowMeta.city ?? rowMeta.base_location ?? rowMeta.location ?? '').trim()
+        return {
+          ...raw, ...core, ...(hqField ? { [hqField.key]: hqValue ?? '' } : {}), category, job_title: core.job_title, title: core.job_title,
+          contact_name: core.contact_name, manager: core.contact_name, phone: core.phone, contact: core.phone,
+          email: emailValue, managerEmail: emailValue,
+          company: String(rowMeta.company_name ?? '').trim(), location, hq: String(rowMeta.hq ?? rowMeta.regional_hq ?? rowMeta.base_location ?? '').trim(),
+          division: String(rowMeta.division ?? '').trim(), salary: String(rowMeta.salary ?? '').trim(),
+          description: String(rowMeta.job_description ?? '').trim(), vacancyCount: String(rowMeta.no_of_vacancies ?? '').trim(),
+          meta: rowMeta, postedBy: String(raw.postedBy ?? '').trim() || posterName, postedAt: raw.postedAt ?? Date.now(),
+        }
+      }
+      if (item.id) {
+        const data = makeData(hqValues.join(', '))
+        const saved = await run('Save vacancy', () => supabase.from('vacancies').update({ data, status: item.status === 'pending_approval' ? 'active' : item.status || 'active', synced_at: new Date().toISOString() }).eq('id', item.id), 'Vacancy saved and active.')
+        if (!saved) return
+      } else {
+        const hqs = hqField ? hqValues : ['']
+        const rows = hqs.map((hq, index) => ({
+          id: hqs.length === 1 ? `admin-${Date.now()}` : `admin-${Date.now()}-${index + 1}`,
+          data: makeData(hq), status: 'active', expires_at: new Date(Date.now() + 90 * 86400000).toISOString(), synced_at: new Date().toISOString(),
+        }))
+        const saved = await run('Create vacancies', () => supabase.from('vacancies').insert(rows), `${rows.length} vacancy record${rows.length === 1 ? '' : 's'} created and active.`)
+        if (!saved) return
+      }
+      setVacancyDraft(null); setVacancyFormErrors({}); setVacancyOptionalOpen(false)
+    } finally { vacancySavingRef.current = false; setVacancySaving(false) }
   }
 
   async function setVacancyStatus(item: ConsoleVacancy, status: string) {
@@ -421,7 +458,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
 
   const tabs: ConsoleTab[] = ['Overview', 'Users', 'Vacancies', 'Plans', 'Tickets', 'Delete Requests', 'Profile', 'Settings']
   const tabIcons: Record<ConsoleTab, keyof typeof Ionicons.glyphMap> = { Overview: 'grid-outline', Users: 'people-outline', Vacancies: 'briefcase-outline', Plans: 'card-outline', Tickets: 'chatbubble-ellipses-outline', 'Delete Requests': 'trash-outline', Profile: 'person-outline', Settings: 'settings-outline' }
-  const nav = <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}><View style={{ flex: 1, flexDirection: 'row', backgroundColor: '#0f172a88' }}><View style={{ width: '84%', maxWidth: 360, backgroundColor: '#f4f7fb', paddingTop: Math.max(18, insets.top + 10), paddingBottom: Math.max(16, insets.bottom + 10), paddingHorizontal: 14 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 3, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: line }}><Image source={require('./assets/icon.png')} style={{ width: 40, height: 40, borderRadius: 12 }}/><View style={{ flex: 1 }}><Text style={{ color: navy, fontWeight: '900', fontSize: 15 }}>Admin menu</Text><Text style={{ color: muted, fontSize: 10 }}>{APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#eaf0ff' }}><Ionicons name="close" size={21} color={blue}/></Pressable></View><ScrollView contentContainerStyle={{ gap: 6, paddingTop: 12 }}>{tabs.map((item) => { const selected = tab === item; return <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setTab(item); setQuery(''); setMenuOpen(false) }} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12, backgroundColor: selected ? blue : '#fff' }}><Ionicons name={tabIcons[item]} size={19} color={selected ? '#fff' : blue}/><Text style={{ flex: 1, color: selected ? '#fff' : navy, fontSize: 13, fontWeight: '800' }}>{item}</Text>{item === 'Delete Requests' && deleteRequests.length > 0 ? <Text style={{ color: selected ? blue : '#fff', backgroundColor: selected ? '#fff' : red, overflow: 'hidden', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: '900' }}>{deleteRequests.length}</Text> : null}</Pressable> })}</ScrollView><Text style={{ color: muted, fontSize: 10, paddingHorizontal: 4, paddingTop: 12 }}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ flex: 1 }} /></View></Modal>
+  const nav = <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}><View style={{ flex: 1, flexDirection: 'row', backgroundColor: '#0f172a88' }}><View style={{ width: '84%', maxWidth: 360, backgroundColor: '#f4f7fb', paddingTop: Math.max(18, insets.top + 10), paddingBottom: Math.max(16, insets.bottom + 10), paddingHorizontal: 14 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 3, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: line }}><Image source={require('./assets/icon.png')} style={{ width: 40, height: 40, borderRadius: 12 }}/><View style={{ flex: 1 }}><Text style={{ color: navy, fontWeight: '900', fontSize: 15 }}>Admin menu</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#eaf0ff' }}><Ionicons name="close" size={21} color={blue}/></Pressable></View><ScrollView contentContainerStyle={{ gap: 6, paddingTop: 12 }}>{tabs.map((item) => { const selected = tab === item; return <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setTab(item); setQuery(''); setMenuOpen(false) }} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12, backgroundColor: selected ? blue : '#fff' }}><Ionicons name={tabIcons[item]} size={19} color={selected ? '#fff' : blue}/><Text style={{ flex: 1, color: selected ? '#fff' : navy, fontSize: 13, fontWeight: '800' }}>{item}</Text>{item === 'Delete Requests' && deleteRequests.length > 0 ? <Text style={{ color: selected ? blue : '#fff', backgroundColor: selected ? '#fff' : red, overflow: 'hidden', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: '900' }}>{deleteRequests.length}</Text> : null}</Pressable> })}</ScrollView></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ flex: 1 }} /></View></Modal>
   const searchBox = <TextInput value={query} onChangeText={setQuery} placeholder="Search" placeholderTextColor="#94a3b8" style={inputStyle} />
   const statCard = (title: string, value: string | number, target: ConsoleTab, detail?: string) => <Pressable key={title} accessibilityRole="button" onPress={() => { setTab(target); setQuery(''); if (title === 'Total users') setFilter('All'); else if (title === 'Blocked users') setFilter('Blocked'); else if (title === 'Active users') setFilter('Active'); else if (title === 'Active subscriptions') { setFilter('Subscribed'); setTab('Users') } else if (title === 'Active vacancies') setVacancyFilter('Active'); else if (title === 'On hold') setVacancyFilter('On hold'); else if (title === 'Expired vacancies') setVacancyFilter('Expired') }} style={[card, { padding: 10, gap: 3, flexBasis: '47%', flexGrow: 1, minHeight: 76 }]}><Text style={small}>{title} ›</Text><Text style={{ ...heading, fontSize: 20, color: blue }}>{value}</Text>{detail ? <Text style={small}>{detail}</Text> : null}</Pressable>
   async function exportUsers() {
@@ -429,15 +466,24 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   }
   const draftCategory: VacancyCategory = isVacancyCategory(String(vacancyDraft?.data?.category ?? '')) ? String(vacancyDraft?.data?.category) as VacancyCategory : VACANCY_CATEGORIES[0]
   const draftConfig = CATEGORY_FIELDS[draftCategory]
+  const draftHqKey = [...draftConfig.required, ...draftConfig.optional].find((field) => ['hq', 'regional_hq', 'base_location'].includes(field.key))?.key
   const draftUniversalKeys = new Set([...UNIVERSAL_REQUIRED, ...UNIVERSAL_OPTIONAL].map((field) => field.key))
   const draftOptionalFields = [...new Map(draftConfig.optional.map((field) => [field.key, field])).values()].filter((field) => !draftUniversalKeys.has(field.key))
-  const updateVacancyField = (key: string, value: string) => setVacancyDraft((current) => current ? { ...current, data: { ...current.data, [key]: value } } : current)
+  const updateVacancyField = (key: string, value: string | string[]) => setVacancyDraft((current) => current ? { ...current, data: { ...current.data, [key]: value } } : current)
+  const updateVacancyHqRow = (index: number, value: string) => {
+    if (!draftHqKey) return
+    const stored = vacancyDraft?.data?.[draftHqKey]
+    const rows = Array.isArray(stored) ? stored.map(String) : String(stored ?? '').split(/[\n,;]/).filter(Boolean)
+    while (rows.length <= index) rows.push('')
+    rows[index] = value
+    updateVacancyField(draftHqKey, rows)
+  }
   const renderVacancyField = (field: VacancyField, required: boolean) => {
     const stored = vacancyDraft?.data?.[field.key] ?? (vacancyDraft?.data?.meta as Record<string, unknown> | undefined)?.[field.key] ?? ''
     const value = Array.isArray(stored) ? stored.join(', ') : String(stored)
     return <View key={`${field.key}-${required}`} style={{ gap: 6 }}>
       <Text style={label}>{field.label}{required ? <Text style={{ color: red }}> *</Text> : null}</Text>
-      {field.options ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{field.options.map((option) => {
+      {field.key === draftHqKey ? <View style={{ gap: 7 }}>{(Array.isArray(stored) ? stored.map(String) : String(stored ?? '').split(/[\n,;]/).filter(Boolean).length ? String(stored ?? '').split(/[\n,;]/).map((part) => part.trim()) : ['']).map((hq, index, rows) => <View key={`hq-${index}`} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}><TextInput value={hq} onChangeText={(next) => updateVacancyHqRow(index, next)} placeholder={`${field.label} ${index + 1}`} style={[inputStyle, { flex: 1 }, vacancyFormErrors[field.key] ? { borderColor: red, backgroundColor: '#fff1f0' } : {}]} /><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${field.label} row ${index + 1}`} disabled={rows.length <= 1} onPress={() => updateVacancyField(field.key, rows.filter((_, rowIndex) => rowIndex !== index))} style={{ padding: 10, opacity: rows.length <= 1 ? 0.35 : 1 }}><Text style={{ color: red, fontWeight: '800' }}>Remove</Text></Pressable></View>)}<Action title={`+ Add ${field.label}`} onPress={() => updateVacancyField(field.key, [...(Array.isArray(stored) ? stored.map(String) : String(stored ?? '').split(/[\n,;]/).filter(Boolean)), ''])} /></View> : field.options ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{field.options.map((option) => {
         const selected = value.split(',').map((part) => part.trim()).includes(option)
         return <Pressable key={option} onPress={() => updateVacancyField(field.key, field.kind === 'multi' ? (selected ? value.split(',').map((part) => part.trim()).filter((part) => part && part !== option).join(', ') : [...value.split(',').map((part) => part.trim()).filter(Boolean), option].join(', ')) : option)} style={{ paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, backgroundColor: selected ? blue : '#eaf0ff' }}><Text style={{ color: selected ? '#fff' : blue, fontWeight: '700', fontSize: 11 }}>{option}</Text></Pressable>
       })}</View> : <TextInput value={value} onChangeText={(next) => updateVacancyField(field.key, next)} multiline={field.kind === 'textarea'} keyboardType={field.kind === 'tel' ? 'phone-pad' : field.kind === 'email' ? 'email-address' : 'default'} autoCapitalize={field.kind === 'email' ? 'none' : 'sentences'} placeholder={field.placeholder ?? ''} style={[inputStyle, field.kind === 'textarea' ? { minHeight: 80, textAlignVertical: 'top' } : {}, vacancyFormErrors[field.key] ? { borderColor: red, backgroundColor: '#fff1f0' } : {}]} />}
@@ -503,11 +549,11 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{(['Pending', 'Resolved', 'All'] as const).map((value) => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: ticketFilter === value }} onPress={() => setTicketFilter(value)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, backgroundColor: ticketFilter === value ? blue : '#eaf0ff' }}><Text style={{ color: ticketFilter === value ? '#fff' : blue, fontSize: 12, fontWeight: '800' }}>{value} · {value === 'Pending' ? pendingTickets.length : value === 'Resolved' ? resolvedTickets.length : tickets.length}</Text></Pressable>)}</View>
             {shownTickets.map((ticket) => {
               const ticketUser = users.find((item) => item.id === ticket.user_id)
-              const ticketTitle = ticket.subject.replace(/expo app/gi, 'MedRep Pro app')
+              const ticketTitle = ticket.subject.replace(/expo app/gi, 'MedRep Connect Pro app')
               return <View key={ticket.id} style={card}>
                 <Pressable accessibilityRole="button" onPress={() => setSelectedTicket(ticket)}><Text style={heading}>{ticketTitle} ›</Text><Text style={small}>{ticket.kind} · {ticket.status.replace('_',' ')} · {new Date(ticket.created_at).toLocaleString('en-IN')}</Text></Pressable>
                 <View style={{ padding: 10, borderRadius: 10, backgroundColor: '#f8fafc', gap: 3 }}><Text style={{ color: navy, fontSize: 13, fontWeight: '800' }}>Raised by {ticketUser?.name || 'User'}</Text><Text style={small}>{ticketUser?.email || 'No email on account'} · {ticketUser?.phone || 'No phone on account'}</Text></View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Email user" disabled={!ticketUser?.email} onPress={() => void contactTicketUser(ticket, 'email')} /><Action title="Call user" disabled={!ticketUser?.phone} onPress={() => void contactTicketUser(ticket, 'call')} /></View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Email reply" disabled={!ticketUser?.email} onPress={() => void contactTicketUser(ticket, 'email')} /><Action title="WhatsApp reply" onPress={() => void contactTicketUser(ticket, 'whatsapp')} /><Action title="Call user" onPress={() => void contactTicketUser(ticket, 'call')} /></View>
                 <Text style={body}>{ticket.message}</Text>{ticket.admin_reply ? <Text style={body}>Current reply: {ticket.admin_reply}</Text> : null}
                 {ticket.status !== 'resolved' && <><TextInput value={ticketReply[ticket.id] ?? ticket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [ticket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 65, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy || ticket.status === 'open'} onPress={() => void updateTicket(ticket, 'open')} /><Action title="In Progress" disabled={busy || ticket.status === 'in_progress'} onPress={() => void updateTicket(ticket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(ticket, 'resolved')} /></View></>}
               </View>
@@ -543,7 +589,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     </ScrollView>}
     <Modal visible={!!selectedUser} transparent animationType="slide" onRequestClose={() => setSelectedUser(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>User details</Text>{selectedUser ? <><Detail label="Name" value={selectedUser.name} /><Detail label="Email" value={selectedUser.email} /><Detail label="Phone" value={selectedUser.phone} /><Detail label="Role / status" value={`${selectedUser.role} · ${selectedUser.isBlocked ? 'Blocked' : 'Active'}`} /><Detail label="Work status" value={selectedUser.workStatus || 'Not specified'} /><Detail label="Joined" value={selectedUser.joinedAt ? new Date(selectedUser.joinedAt).toLocaleDateString('en-IN') : '—'} /><Detail label="Plan" value={`${selectedUser.planName || 'None'}${selectedUser.subscribedUntil ? ` · until ${new Date(selectedUser.subscribedUntil).toLocaleDateString('en-IN')}` : ''}`} /><Detail label="Address" value={[selectedUser.address, selectedUser.city, selectedUser.state, selectedUser.pinCode].filter(Boolean).join(', ')} /><Detail label="App presence" value={onlinePresence[selectedUser.id] ? `Online now · last heartbeat ${new Date(onlinePresence[selectedUser.id]).toLocaleTimeString('en-IN')}` : 'Offline · app is not currently open'} />{liveLocations[selectedUser.id] ? <Detail label="Current location · shared by user" value={`${Number(liveLocations[selectedUser.id].latitude).toFixed(6)}, ${Number(liveLocations[selectedUser.id].longitude).toFixed(6)} · accuracy ${liveLocations[selectedUser.id].accuracy_m ?? '—'} m · updated ${new Date(liveLocations[selectedUser.id].last_seen_at).toLocaleTimeString('en-IN')}`} /> : <Detail label="Live location" value="Not currently shared by this user" />}<Detail label="HQ" value={selectedUser.hq} /><Detail label="Education" value={selectedUser.education.join(' · ')} /><Detail label="Experience" value={userExperienceDetails(selectedUser).join('\n') || `${selectedUser.experienceCount} entries`} />{Object.entries(selectedUser.profileData ?? {}).filter(([key, value]) => !['education','experience','photoPath','photo_url','resume'].includes(key) && typeof value === 'string' && value.trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z])/g, ' $1')} value={String(value)} />)}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><Action title={selectedUser.isBlocked ? 'Unblock' : 'Block'} disabled={busy || selectedUser.role === 'admin'} onPress={() => void blockUser(selectedUser, !selectedUser.isBlocked)} /><Action title="Close" onPress={() => setSelectedUser(null)} /></View></> : null}</ScrollView></View></Modal>
     <Modal visible={!!selectedVacancy} transparent animationType="slide" onRequestClose={() => setSelectedVacancy(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>Vacancy details</Text>{selectedVacancy ? <>{Object.entries({ ...(selectedVacancy.data ?? {}), ...((selectedVacancy.data?.meta && typeof selectedVacancy.data.meta === 'object') ? selectedVacancy.data.meta : {}) }).filter(([key, value]) => !['meta','deleted'].includes(key) && value != null && String(value).trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z_])/g, ' $1')} value={Array.isArray(value) ? value.join(', ') : String(value)} />)}<Detail label="Status" value={selectedVacancy.status} /><Action title="Edit vacancy" onPress={() => { const item = selectedVacancy; setSelectedVacancy(null); setVacancyDraft({ ...item, data: { ...item.data } }) }} /><Action title="Close" onPress={() => setSelectedVacancy(null)} /></> : null}</ScrollView></View></Modal>
-    <Modal visible={!!selectedTicket} transparent animationType="slide" onRequestClose={() => setSelectedTicket(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>Support ticket details</Text>{selectedTicket ? <><Detail label="Subject" value={selectedTicket.subject.replace(/expo app/gi, 'MedRep Pro app')} /><Detail label="Type / status" value={`${selectedTicket.kind} · ${selectedTicket.status}`} /><Detail label="User" value={`${selectedTicket.user_accounts?.name ?? users.find((user) => user.id === selectedTicket.user_id)?.name ?? selectedTicket.user_id} · ${selectedTicket.user_accounts?.email ?? users.find((user) => user.id === selectedTicket.user_id)?.email ?? ''}`} /><Detail label="Submitted" value={new Date(selectedTicket.created_at).toLocaleString('en-IN')} /><Detail label="Query" value={selectedTicket.message} /><Detail label="Admin reply" value={selectedTicket.admin_reply || 'No reply yet'} /><TextInput value={ticketReply[selectedTicket.id] ?? selectedTicket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [selectedTicket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 70, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'open')} /><Action title="In Progress" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'resolved')} /><Action title="Close" onPress={() => setSelectedTicket(null)} /></View></> : null}</ScrollView></View></Modal>
+    <Modal visible={!!selectedTicket} transparent animationType="slide" onRequestClose={() => setSelectedTicket(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>Support ticket details</Text>{selectedTicket ? <><Detail label="Subject" value={selectedTicket.subject.replace(/expo app/gi, 'MedRep Connect Pro app')} /><Detail label="Type / status" value={`${selectedTicket.kind} · ${selectedTicket.status}`} /><Detail label="User" value={`${selectedTicket.user_accounts?.name ?? users.find((user) => user.id === selectedTicket.user_id)?.name ?? selectedTicket.user_id} · ${selectedTicket.user_accounts?.email ?? users.find((user) => user.id === selectedTicket.user_id)?.email ?? ''}`} /><Detail label="Submitted" value={new Date(selectedTicket.created_at).toLocaleString('en-IN')} /><Detail label="Query" value={selectedTicket.message} /><Detail label="Admin reply" value={selectedTicket.admin_reply || 'No reply yet'} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Email reply" onPress={() => void contactTicketUser(selectedTicket, 'email')} /><Action title="WhatsApp reply" onPress={() => void contactTicketUser(selectedTicket, 'whatsapp')} /><Action title="Call user" onPress={() => void contactTicketUser(selectedTicket, 'call')} /></View><TextInput value={ticketReply[selectedTicket.id] ?? selectedTicket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [selectedTicket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 70, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'open')} /><Action title="In Progress" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(selectedTicket, 'resolved')} /><Action title="Close" onPress={() => setSelectedTicket(null)} /></View></> : null}</ScrollView></View></Modal>
     <Modal visible={!!planDraft} transparent animationType="slide" onRequestClose={() => setPlanDraft(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 16, paddingTop: Math.max(16, insets.top + 8), paddingBottom: Math.max(16, insets.bottom + 8) }}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[card, { gap: 10 }]}><Text style={heading}>{planDraft?.id ? 'Edit plan' : 'Create plan'}</Text>{(['id','title','days','amount_paise','tagline','play_product_id'] as const).map((key) => <View key={key}><Text style={label}>{key === 'amount_paise' ? 'Price (paise)' : key === 'play_product_id' ? 'Play Store product ID' : key}</Text><TextInput value={String(planDraft?.[key] ?? '')} onChangeText={(value) => setPlanDraft((p) => p ? ({ ...p, [key]: key === 'days' || key === 'amount_paise' ? Number(value.replace(/\D/g,'')) : value } as ConsolePlan) : p)} keyboardType={key === 'days' || key === 'amount_paise' ? 'number-pad' : 'default'} style={inputStyle} /></View>)}<Text style={small}>Features (one per line)</Text><TextInput value={(planDraft?.features ?? []).join('\n')} onChangeText={(value) => setPlanDraft((p) => p ? { ...p, features: value.split('\n').filter(Boolean) } : p)} multiline style={[inputStyle, { minHeight: 80 }]} /><View style={{ flexDirection: 'row', gap: 8 }}><Action title="Cancel" onPress={() => setPlanDraft(null)} /><Action title="Save plan" disabled={busy} onPress={() => void savePlan()} /></View></ScrollView></View></Modal>
     <Modal visible={!!vacancyDraft} transparent animationType="slide" onRequestClose={() => setVacancyDraft(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 16, paddingTop: Math.max(16, insets.top + 8), paddingBottom: Math.max(16, insets.bottom + 8) }}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[card, { gap: 12 }]}><Text style={heading}>{vacancyDraft?.id ? 'Edit vacancy' : 'Create vacancy'}</Text>
       <View style={{ gap: 7 }}><Text style={label}>Category <Text style={{ color: red }}>*</Text></Text><Pressable onPress={() => setVacancyCategoryOpen((open) => !open)} style={[inputStyle, { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}><Text style={{ color: navy, flex: 1 }}>{draftCategory}</Text><Text style={{ color: blue, fontWeight: '900' }}>{vacancyCategoryOpen ? '⌃' : '⌄'}</Text></Pressable>{vacancyCategoryOpen ? <View style={{ maxHeight: 180, borderWidth: 1, borderColor: line, borderRadius: 12, overflow: 'hidden' }}>{VACANCY_CATEGORIES.map((value) => <Pressable key={value} onPress={() => { updateVacancyField('category', value); setVacancyCategoryOpen(false); setVacancyFormErrors({}) }} style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: line, backgroundColor: value === draftCategory ? '#eaf0ff' : '#fff' }}><Text style={{ color: navy, fontSize: 12, fontWeight: '700' }}>{value}</Text></Pressable>)}</View> : null}</View>
@@ -552,7 +598,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       {draftConfig.required.map((field) => renderVacancyField(field, true))}
       <Pressable onPress={() => setVacancyOptionalOpen((open) => !open)} style={{ padding: 12, backgroundColor: '#eaf0ff', borderRadius: 12 }}><Text style={{ color: blue, fontWeight: '800' }}>{vacancyOptionalOpen ? '▾' : '▸'} Add More Details (Optional)</Text></Pressable>
       {vacancyOptionalOpen ? <View style={{ gap: 12, padding: 12, borderRadius: 14, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: line }}>{draftOptionalFields.map((field) => renderVacancyField(field, false))}</View> : null}
-      <View style={{ flexDirection: 'row', gap: 8 }}><Action title="Cancel" onPress={() => { setVacancyDraft(null); setVacancyFormErrors({}); setVacancyOptionalOpen(false) }} /><Action title="Save vacancy" disabled={busy} onPress={() => void saveVacancy()} /></View></ScrollView></View></Modal>
+      <View style={{ flexDirection: 'row', gap: 8 }}><Action title="Cancel" onPress={() => { setVacancyDraft(null); setVacancyFormErrors({}); setVacancyOptionalOpen(false) }} /><Action title={vacancySaving ? 'Saving…' : 'Save vacancy'} disabled={busy || vacancySaving} onPress={() => void saveVacancy()} /></View></ScrollView></View></Modal>
   </View>
 }
 
@@ -619,7 +665,6 @@ function AdminProfilePanel({ email, name, joinedAt, mfaVerified, lastSyncedAt, r
       {infoRow('◆', 'Role', 'Administrator')}
       {infoRow('▦', 'Department', 'Administrator Console')}
       {infoRow('▣', 'Joined', joined)}
-      {infoRow('ⓥ', 'App version', APP_VERSION_LABEL)}
     </View>
     <View style={card}>
       <Text style={heading}>Session Security</Text>
@@ -658,7 +703,7 @@ function formatVacancyPostDate(value: unknown): string {
 }
 
 function Header({ title, email, onRefresh, onMenu }: { title: string; email: string; onRefresh: () => void; onMenu: () => void }) {
-  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 7, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Pressable accessibilityRole="button" accessibilityLabel="Open administrator menu" onPress={onMenu} hitSlop={8} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: '#eef3ff' }}><Ionicons name="menu" size={24} color={blue}/></Pressable><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 9 }}>{email}</Text><Text style={{ color: blue, fontSize: 9, fontWeight: '700' }}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" onPress={onRefresh} style={{ padding: 8 }}><Text style={{ color: blue, fontWeight: '800', fontSize: 12 }}>Refresh</Text></Pressable></View>
+  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 7, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Pressable accessibilityRole="button" accessibilityLabel="Open administrator menu" onPress={onMenu} hitSlop={8} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: '#eef3ff' }}><Ionicons name="menu" size={24} color={blue}/></Pressable><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 10 }}>{email}</Text></View><Pressable accessibilityRole="button" onPress={onRefresh} style={{ padding: 8 }}><Text style={{ color: blue, fontWeight: '800', fontSize: 12 }}>Refresh</Text></Pressable></View>
 }
 function Action({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) { return <Pressable disabled={disabled} onPress={onPress} style={{ backgroundColor: disabled ? '#94a3b8' : actionBlue, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 11, alignItems: 'center' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{title}</Text></Pressable> }
 function Pill({ text }: { text: string }) { return <View style={{ backgroundColor: '#edf3ff', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 7 }}><Text style={{ color: blue, fontSize: 12, fontWeight: '700' }}>{text}</Text></View> }

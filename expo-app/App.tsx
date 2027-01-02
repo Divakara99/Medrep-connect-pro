@@ -11,7 +11,6 @@ import type { Session } from '@supabase/supabase-js'
 import type { ScrollViewInstance } from 'react-native'
 import { formatMobile, isContactUnlocked, loadVacancies, supabase, whatsappNumber, type Vacancy } from './src/supabase'
 import { listSavedVacancyIds, setVacancySaved } from './src/savedVacancies'
-import { APP_VERSION_LABEL } from './src/appVersion'
 import PlanCheckout from './src/PlanCheckout'
 import AccountHub from './src/AccountHub.native'
 import LegalPage from './src/LegalPage.native'
@@ -28,6 +27,7 @@ import { NativeContentAds, watchRewardedUnlock } from './src/NativeAds'
 import AdminPortal from './AdminPortal.native'
 import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, isVacancyCategory, type VacancyCategory } from '../src/data/vacancyCategories'
 import { JOB_TYPE_OPTIONS, matchesJobTypes, type JobTypeOption } from '../src/data/jobTypeFilter'
+import { APP_VERSION_LABEL } from './src/appVersion'
 
 type TabKey = 'home' | 'priority' | 'applications' | 'account'
 type AccountPanel = 'main' | 'notifications' | 'profile' | 'support' | 'plans' | 'myVacancies' | 'savedJobs' | 'privacy' | 'terms'
@@ -46,6 +46,9 @@ function isAdministratorSession(session: Session | null): boolean {
   const metadata = session?.user.app_metadata
   return metadata?.role === 'admin' || metadata?.is_admin === true || metadata?.is_admin === 'true'
 }
+function sameSessionPrincipal(a: Session | null, b: Session | null): boolean {
+  return a?.user.id === b?.user.id && JSON.stringify(a?.user ?? null) === JSON.stringify(b?.user ?? null)
+}
 
 const C = {
   ink: '#172554', muted: '#64748b', brand: '#1748dc', brandDeep: '#1033a8',
@@ -60,13 +63,7 @@ const TABS: { id: TabKey; label: string; icon: keyof typeof Ionicons.glyphMap }[
 ]
 const JOB_CATEGORY_FILTERS = [
   { label: 'All', categories: [] as string[], terms: [] as string[] },
-  { label: 'Medical Rep', categories: ['MR'], terms: ['medical rep', 'medical representative'] },
-  { label: 'Area Manager', categories: ['ABM'], terms: ['area manager', 'abm'] },
-  { label: 'Territory Manager', categories: [], terms: ['territory manager', 'territory sales'] },
-  { label: 'Sales Exec', categories: ['Field'], terms: ['sales executive', 'sales exec'] },
-  { label: 'Hospital Sales', categories: [], terms: ['hospital sales', 'hospital'] },
-  { label: 'Pharma Marketing', categories: [], terms: ['pharma marketing', 'pharmaceutical marketing'] },
-  ...['Part-time', 'E-commerce', 'Finance', 'Banking', 'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field'].map((value) => ({ label: value, categories: [value], terms: [value.toLowerCase()] })),
+  ...VACANCY_CATEGORIES.map((category) => ({ label: category, categories: [category], terms: [category.toLowerCase()] })),
 ]
 const EMPTY_JOB_FILTERS: JobFilterSelection = { category: [], location: '', hq: [], experienceLevel: 'Any', jobType: [] }
 const emptyEducation = (): EducationEntry => ({ id: Crypto.randomUUID(), level: '', course: '', institution: '', year: '' })
@@ -149,12 +146,8 @@ function formatJobShare(job: Vacancy, includeContacts = false): string {
 
 function matchesCategory(job: Vacancy, selected: readonly string[]): boolean {
   if (selected.length === 0) return true
-  const category = (job.category ?? '').toLowerCase()
-  const content = `${job.title} ${job.rolePosition ?? ''} ${job.category}`.toLowerCase()
-  return selected.some((label) => {
-    const filter = JOB_CATEGORY_FILTERS.find((item) => item.label === label)
-    return Boolean(filter && (filter.categories.some((item) => category === item.toLowerCase()) || filter.terms.some((term) => term.length <= 3 ? new RegExp(`\\b${term}\\b`).test(content) : content.includes(term))))
-  })
+  const category = (job.category ?? '').trim().toLowerCase()
+  return selected.some((label) => category === label.trim().toLowerCase())
 }
 function companyDurationMonths(entry: CompanyEntry, current = false): number | null {
   const parse = (value: string) => {
@@ -212,12 +205,16 @@ export default function App() {
   const { width } = useWindowDimensions()
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
+  const [authHydrated, setAuthHydrated] = useState(false)
+  const authHydratedRef = useRef(false)
+  const sessionSnapshotRef = useRef<Session | null>(null)
+  const pendingAuthEvent = useRef<{ event: string; session: Session | null } | null>(null)
   const [accountBlocked, setAccountBlocked] = useState<{ reason: string; checked: boolean } | null>(null)
   const [accessChecking, setAccessChecking] = useState(false)
   const accountBlockedRef = useRef(false)
   const [authMode, setAuthMode] = useState<AuthMode>('signin')
   const [adminPortal, setAdminPortal] = useState(false)
-  const skipAdminAutoRoute = useRef(false)
+  const adminEntryAllowedRef = useRef(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -420,26 +417,57 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true
-    void supabase.auth.getSession().then(({ data }) => {
-      if (mounted) {
-        setSession(data.session)
-        if (isAdministratorSession(data.session)) setAdminPortal(true)
-        setAuthLoading(false)
-        void verifyAccountAccess(data.session)
-      }
-    })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (mounted) {
-        if (!nextSession && accountBlockedRef.current) { setAuthLoading(false); return }
-        setSession(nextSession); setAuthLoading(false)
-        if (isAdministratorSession(nextSession) && !skipAdminAutoRoute.current) setAdminPortal(true)
-        if (nextSession) void verifyAccountAccess(nextSession)
+    const applySession = (nextSession: Session | null) => {
+      if (!mounted) return
+      if (!nextSession && accountBlockedRef.current) return
+      // Admin sessions are never restored into the console. The only entry is
+      // the six-logo-tap gate on the sign-in screen; the portal authenticates
+      // through its own credential flow.
+      const safeSession = isAdministratorSession(nextSession) ? null : nextSession
+      const previous = sessionSnapshotRef.current
+      if (!sameSessionPrincipal(previous, safeSession)) {
+        sessionSnapshotRef.current = safeSession
+        setSession(safeSession)
+        if (safeSession) void verifyAccountAccess(safeSession)
         else setAccessChecking(false)
       }
+      setAuthLoading(false)
+    }
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted || event === 'INITIAL_SESSION') return
+      if (!authHydratedRef.current) {
+        pendingAuthEvent.current = { event, session: nextSession }
+        return
+      }
+      // Access-token refreshes preserve the user object in app state; Supabase
+      // holds the refreshed token internally, so no navigation reset is needed.
+      const current = nextSession
+      const safeSession = isAdministratorSession(current) ? null : current
+      const previous = sessionSnapshotRef.current
+      if (!sameSessionPrincipal(previous, safeSession)) {
+        sessionSnapshotRef.current = safeSession
+        setSession(safeSession)
+        if (safeSession) void verifyAccountAccess(safeSession)
+        else setAccessChecking(false)
+      }
+      if (current && isAdministratorSession(current) && !adminEntryAllowedRef.current) void supabase.auth.signOut({ scope: 'local' })
+      setAuthLoading(false)
+    })
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return
+      authHydratedRef.current = true
+      setAuthHydrated(true)
+      const queued = pendingAuthEvent.current
+      pendingAuthEvent.current = null
+      applySession(queued && queued.event !== 'INITIAL_SESSION' ? queued.session : data.session)
+      if (isAdministratorSession(queued?.session ?? data.session)) void supabase.auth.signOut({ scope: 'local' })
+    }).catch((error) => {
+      console.warn('Could not restore auth session:', error)
+      if (mounted) { authHydratedRef.current = true; setAuthHydrated(true); setAuthLoading(false) }
     })
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') void supabase.auth.getSession().then(({ data }) => {
-        if (mounted && data.session) { void verifyAccountAccess(data.session); void refreshJobs() }
+        if (mounted && data.session && !isAdministratorSession(data.session)) { void verifyAccountAccess(data.session); void refreshJobs() }
       })
     })
     return () => { mounted = false; listener.subscription.unsubscribe(); appState.remove() }
@@ -550,8 +578,6 @@ export default function App() {
   }
 
   async function submitAuth() {
-    // Do not let a submitted admin account bypass the logo-tap entry gesture.
-    skipAdminAutoRoute.current = authMode === 'signin'
     setAuthBusy(true); setAuthError('')
     try {
       if (authMode === 'reset') {
@@ -570,7 +596,7 @@ export default function App() {
         if (authMode === 'signup' && !result.data.session) setAuthError('Check your email to confirm your account, then sign in.')
       }
     } catch (error) { setAuthError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.') }
-    finally { skipAdminAutoRoute.current = false; setAuthBusy(false) }
+    finally { setAuthBusy(false) }
   }
 
   async function pickProfilePhoto() {
@@ -953,10 +979,10 @@ Job description: ${job.description}` : '', '',
       && matchesJobFilters(job, jobFilters))
   }, [jobs, search, jobFilters, tab])
 
-  if (authLoading || accessChecking) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
+  if (!authHydrated || authLoading || accessChecking) return <SafeAreaProvider><SafeAreaView style={s.center} edges={['top','bottom','left','right']}><ActivityIndicator size="large" color={C.brand} /><Text style={s.muted}>Checking your account…</Text></SafeAreaView></SafeAreaProvider>
   if (accountBlocked) return <SafeAreaProvider><ExpoStatusBar style="dark"/><SafeAreaView style={[s.authPage, { padding: 24 }]} edges={['top','bottom','left','right']}><View style={[s.jobCard, { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 14 }]}><Ionicons name="lock-closed" size={38} color={C.brand}/><Text style={s.screenTitle}>Account access restricted</Text><Text style={s.bodyText}>{accountBlocked.reason}</Text><Text style={s.muted}>If you believe this is a mistake, contact MedRep Connect support.</Text><Pressable onPress={() => void Linking.openURL('mailto:akhildivakara@gmail.com?subject=Account%20access%20support')} style={s.primaryButton}><Text style={s.primaryButtonText}>Contact support</Text></Pressable><Pressable onPress={() => { accountBlockedRef.current = false; setAccountBlocked(null); setSession(null); void supabase.auth.signOut({ scope: 'local' }) }} style={{ alignItems: 'center', paddingVertical: 12, borderWidth: 1, borderColor: C.line, borderRadius: 13 }}><Text style={{ color: C.ink, fontWeight: '800' }}>Sign out</Text></Pressable></View></SafeAreaView></SafeAreaProvider>
-  if (adminPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><AdminPortal onClose={() => setAdminPortal(false)}/></SafeAreaProvider>
-  if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenAdmin={() => setAdminPortal(true)} /></SafeAreaProvider>
+  if (adminPortal) return <SafeAreaProvider><ExpoStatusBar style="dark"/><AdminPortal onClose={() => { adminEntryAllowedRef.current = false; setAdminPortal(false) }}/></SafeAreaProvider>
+  if (!session) return <SafeAreaProvider><ExpoStatusBar style="dark" /><AuthScreen {...{ authMode, setAuthMode, email, setEmail, password, setPassword, fullName, setFullName, authBusy, authError, submitAuth }} onOpenAdmin={() => { adminEntryAllowedRef.current = true; setAdminPortal(true) }} /></SafeAreaProvider>
 
   return <SafeAreaProvider>
     <ExpoStatusBar style="dark" />
@@ -964,7 +990,7 @@ Job description: ${job.description}` : '', '',
       <View style={s.header}>
         {accountPanel !== 'main' ? <Pressable onPress={() => setAccountPanel('main')} style={s.iconButton} accessibilityLabel="Back"><Ionicons name="arrow-back" size={20} color={C.ink} /></Pressable> : null}
         <Image source={require('./assets/icon.png')} style={s.brandMark} accessibilityLabel="MedRep Connect Pro logo" />
-        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.brandName} numberOfLines={1}>{headerTitle}</Text><Text style={s.brandSub} numberOfLines={1}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.brandName} numberOfLines={1}>{headerTitle}</Text></View>
         {accountPanel === 'main' && tab === 'home' && <Pressable onPress={() => setSuggestOpen(true)} style={s.headerAction}><Ionicons name="add" size={19} color={C.brand} /><Text style={s.headerActionText}>Post vacancy</Text></Pressable>}
         {accountPanel === 'main' && <Pressable onPress={() => void openNotifications()} style={s.iconButton} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} color={C.ink} /></Pressable>}
         {<Pressable disabled={refreshing || jobsLoading} onPress={() => void refreshCurrentView()} style={s.iconButton} accessibilityLabel="Refresh current screen">{refreshing || jobsLoading ? <ActivityIndicator size="small" color={C.brand} /> : <Ionicons name="refresh" size={20} color={C.ink} />}</Pressable>}
@@ -1031,6 +1057,7 @@ function AuthScreen(props: {
       </View>
       <Text style={s.authFoot}>MEDREP CONNECT PRO  ·  JOBS THAT MOVE YOU FORWARD</Text>
       <Text style={[s.smallCenter, { marginTop: -8 }]}>Founded by M DIVAKAR REDDY</Text>
+      <Text accessibilityLabel={`App version ${APP_VERSION_LABEL}`} style={[s.smallCenter, { marginTop: 4 }]}>{APP_VERSION_LABEL}</Text>
     </ScrollView>
   </KeyboardAvoidingView></SafeAreaView>
 }
