@@ -47,6 +47,23 @@ jobs:
           npx expo prebuild --platform android --no-install
           grep -Fq -- '-keep class * extends androidx.room.RoomDatabase { <init>(); }' android/app/proguard-rules.pro
           grep -Fq -- '-keep class * extends androidx.work.InputMerger { <init>(); }' android/app/proguard-rules.pro
+      - name: Decode and verify Play upload key for the installable APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "::error::ANDROID_KEYSTORE_BASE64 is not configured"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "::error::ANDROID_KEYSTORE_PASSWORD is not configured"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "::error::ANDROID_KEY_ALIAS is not configured"; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.p12"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-keystore.p12" >> "$GITHUB_ENV"
+          fingerprint="$(keytool -list -v -storetype PKCS12 -keystore "$RUNNER_TEMP/upload-keystore.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | awk -F': ' '/SHA1:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          test "$fingerprint" = "1D28736687D55581F292FA02739F0631EDDBF755" || { echo "::error::The configured key does not match the Play upload certificate."; exit 1; }
+      - name: Configure Expo release signing
+        working-directory: expo-app
+        run: node scripts/configure-upload-signing.mjs
       - name: Assemble self-contained Android APK
         working-directory: expo-app/android
         run: |

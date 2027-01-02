@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
 import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { strToU8, zipSync } from 'fflate'
+import * as Location from 'expo-location'
 import { supabase } from './src/supabase'
 import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, isVacancyCategory, type VacancyCategory, type VacancyField } from '../src/data/vacancyCategories'
 const navy = '#172554', blue = '#1D4ED8', actionBlue = '#2563EB', muted = '#64748b', line = '#e2e8f0', red = '#b42318'
@@ -13,6 +15,7 @@ export default function AdminPortal({ onClose }: { onClose: () => void }) {
   const [screen, setScreen] = useState<'login' | 'mfa' | 'dashboard'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [otp, setOtp] = useState('')
   const [factorId, setFactorId] = useState('')
   const [loading, setLoading] = useState(false)
@@ -93,7 +96,7 @@ export default function AdminPortal({ onClose }: { onClose: () => void }) {
           <Text style={{ color: muted, fontSize: 13, textAlign: 'center' }}>{screen === 'mfa' ? 'Enter the six-digit code from your authenticator app.' : 'Sign in with your administrator account.'}</Text>
           {screen === 'login' ? <>
             <Text style={label}>Login ID (email)</Text><TextInput value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="username" placeholder="Enter your email" style={inputStyle} />
-            <Text style={label}>Password</Text><TextInput value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" placeholder="Enter your password" style={inputStyle} onSubmitEditing={() => void signIn()} />
+            <Text style={label}>Password</Text><View style={{ position: 'relative', justifyContent: 'center' }}><TextInput value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoComplete="current-password" placeholder="Enter your password" style={[inputStyle, { paddingRight: 48 }]} onSubmitEditing={() => void signIn()} /><Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'} onPress={() => setShowPassword((visible) => !visible)} hitSlop={8} style={{ position: 'absolute', right: 12, width: 32, height: 40, alignItems: 'center', justifyContent: 'center' }}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={muted}/></Pressable></View>
             <Pressable disabled={!email.trim() || loading} onPress={() => { void supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: 'https://medrepconnect.in/' }).then(({ error: resetError }) => setNotice(resetError ? resetError.message : 'If this is an admin account, reset instructions have been sent.')) }}><Text style={{ color: blue, fontWeight: '700', textAlign: 'right' }}>Forgot password?</Text></Pressable>
           </> : <><TextInput value={otp} onChangeText={(value) => setOtp(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" maxLength={6} placeholder="Six-digit code" style={[inputStyle, { textAlign: 'center', letterSpacing: 8, fontSize: 21 }]} /></>}
           {!!error && <Text accessibilityRole="alert" style={{ color: red, backgroundColor: '#fff1f0', padding: 10, borderRadius: 10 }}>{error}</Text>}
@@ -170,6 +173,8 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   const insets = useSafeAreaInsets()
   const [tab, setTab] = useState<ConsoleTab>('Overview')
   const [stats, setStats] = useState<Record<string, any> | null>(null)
+  const [adminIdentity, setAdminIdentity] = useState<{ name: string; joinedAt: string; mfaVerified: boolean | null }>({ name: '', joinedAt: '', mfaVerified: null })
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
   const [users, setUsers] = useState<ConsoleUser[]>([])
   const [vacancies, setVacancies] = useState<ConsoleVacancy[]>([])
   const [plans, setPlans] = useState<ConsolePlan[]>([])
@@ -212,25 +217,37 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
       const session = sessionData.session
       if (sessionError || !session || (session.user.app_metadata?.role !== 'admin' && session.user.app_metadata?.is_admin !== true)) throw new Error('Administrator session required. Sign in again.')
+      const metadata = session.user.user_metadata ?? {}
+      const firstName = typeof metadata.first_name === 'string' ? metadata.first_name.trim() : ''
+      const lastName = typeof metadata.last_name === 'string' ? metadata.last_name.trim() : ''
+      const name = [metadata.full_name, metadata.name, `${firstName} ${lastName}`.trim()].find((value) => typeof value === 'string' && value.trim()) as string | undefined
+      let mfaVerified: boolean | null = null
+      try {
+        const { data: assurance } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+        mfaVerified = assurance?.currentLevel === 'aal2'
+      } catch { /* Keep account and data refresh working if assurance lookup is unavailable. */ }
+      setAdminIdentity({ name: name?.trim() || email.split('@')[0] || 'Administrator', joinedAt: session.user.created_at ?? '', mfaVerified })
       const { data: overview, error: overviewError } = await supabase.functions.invoke('admin-mobile-console', { body: { action: 'overview' } })
       if (overviewError) throw overviewError
       if (overview?.error) throw new Error(String(overview.error))
-      setStats(overview?.stats ?? {})
-      const [{ data: userData, error: usersError }, vacancyResult, planResult, ticketResult, deleteResult] = await Promise.all([
+      const [{ data: userData, error: usersError }, vacancyResult, planResult, ticketResult, resolvedTicketsResult, deleteResult] = await Promise.all([
         supabase.functions.invoke('admin-mobile-console', { body: { action: 'users' } }),
         supabase.from('vacancies').select('id,status,expires_at,data').order('synced_at', { ascending: false }).limit(500),
         supabase.from('billing_plans').select('id,title,days,amount_paise,tagline,popular,active,play_product_id,features').order('days'),
         supabase.from('support_requests').select('id,user_id,kind,subject,message,status,admin_reply,created_at').order('created_at', { ascending: false }).limit(200),
+        supabase.from('support_requests').select('id', { count: 'exact', head: true }).eq('status', 'resolved'),
         supabase.from('account_delete_requests').select('id,user_id,user_name,email,phone,reason,status,requested_at').eq('status', 'pending').order('requested_at', { ascending: true }),
       ])
       if (usersError) throw usersError
       if (userData?.error) throw new Error(String(userData.error))
-      for (const result of [vacancyResult, planResult, ticketResult, deleteResult]) if (result.error) throw result.error
+      for (const result of [vacancyResult, planResult, ticketResult, resolvedTicketsResult, deleteResult]) if (result.error) throw result.error
+      setStats({ ...(overview?.stats ?? {}), resolvedTickets: resolvedTicketsResult.count ?? 0 })
       setUsers(Array.isArray(userData?.users) ? userData.users as ConsoleUser[] : [])
       setVacancies(Array.isArray(vacancyResult.data) ? vacancyResult.data as ConsoleVacancy[] : [])
       setPlans(Array.isArray(planResult.data) ? planResult.data as ConsolePlan[] : [])
       setTickets(Array.isArray(ticketResult.data) ? ticketResult.data as ConsoleTicket[] : [])
       setDeleteRequests(Array.isArray(deleteResult.data) ? deleteResult.data as DeleteRequest[] : [])
+      setLastSyncedAt(Date.now())
     } catch (cause) { setError(await getReadableError(cause, 'Admin dashboard could not be refreshed.')) }
     finally { setLoading(false) }
   }, [])
@@ -366,7 +383,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     </View>
   }
   return <View style={{ flex: 1, backgroundColor: '#f4f7fb' }}>
-    <Header title="Administrator console" email={email} onExit={onExit} onRefresh={() => void reload()} />
+    <Header title="Administrator console" email={email} onRefresh={() => void reload()} />
     {nav}
     {!!error && <Text accessibilityRole="alert" style={[errorBox, { marginHorizontal: 14, marginTop: 4 }]}>{error}</Text>}
     {!!notice && <Text style={[successBox, { marginHorizontal: 14, marginTop: 4 }]}>{notice}</Text>}
@@ -411,8 +428,17 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
       {tab === 'Tickets' && <><Text style={heading}>Support tickets · {tickets.length}</Text>
         {tickets.map((ticket) => <View key={ticket.id} style={card}><Pressable accessibilityRole="button" onPress={() => setSelectedTicket(ticket)}><Text style={heading}>{ticket.subject} ›</Text><Text style={small}>{ticket.kind} · {ticket.status.replace('_',' ')} · {new Date(ticket.created_at).toLocaleString('en-IN')} · User {ticket.user_id}</Text><Text style={small}>Tap ticket for full details and history.</Text></Pressable><Text style={body}>{ticket.message}</Text>{ticket.admin_reply ? <Text style={body}>Current reply: {ticket.admin_reply}</Text> : null}<TextInput value={ticketReply[ticket.id] ?? ticket.admin_reply ?? ''} onChangeText={(value) => setTicketReply((current) => ({ ...current, [ticket.id]: value }))} placeholder="Reply visible to the user" multiline style={[inputStyle, { minHeight: 65, textAlignVertical: 'top' }]} /><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Open" disabled={busy} onPress={() => void updateTicket(ticket, 'open')} /><Action title="In Progress" disabled={busy} onPress={() => void updateTicket(ticket, 'in_progress')} /><Action title="Resolve & reply" disabled={busy} onPress={() => void updateTicket(ticket, 'resolved')} /></View></View>)}
       </>}
-      {tab === 'Profile' && <View style={card}><Text style={heading}>Administrator profile</Text><Text style={body}>Signed in as {email}</Text><Text style={small}>Admin access is protected by your current authenticated session and verification settings.</Text><Action title="Refresh admin data" onPress={() => void reload()} /><Action title="Sign out" onPress={onExit} /></View>}
-      {tab === 'Settings' && <View style={card}><Text style={heading}>Settings</Text><Text style={body}>Admin console preferences</Text><Text style={small}>Data is loaded from the active Supabase admin session. Use refresh to sync the latest users, vacancies, plans and support requests.</Text><Action title="Refresh dashboard" disabled={loading} onPress={() => void reload()} /><Action title="Open Profile" onPress={() => setTab('Profile')} /></View>}
+      {tab === 'Profile' && <AdminProfilePanel
+        email={email}
+        name={adminIdentity.name}
+        joinedAt={adminIdentity.joinedAt}
+        mfaVerified={adminIdentity.mfaVerified}
+        lastSyncedAt={lastSyncedAt}
+        resolvedTickets={stats?.resolvedTickets}
+        refreshing={loading}
+        onRefresh={() => void reload()}
+      />}
+      {tab === 'Settings' && <View style={card}><Text style={heading}>Settings</Text><Text style={body}>Admin console preferences</Text><Text style={small}>Data is loaded from the active Supabase admin session. Use refresh to sync the latest users, vacancies, plans and support requests.</Text><Action title="Refresh dashboard" disabled={loading} onPress={() => void reload()} /><Action title="Open Profile" onPress={() => setTab('Profile')} /><Pressable accessibilityRole="button" onPress={onExit} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#fff1f0', borderWidth: 1, borderColor: '#fecaca' }}><Text style={{ color: red, fontWeight: '800', fontSize: 12 }}>Sign out</Text></Pressable></View>}
       {tab === 'Delete Requests' && <><Text style={heading}>Pending account deletion · {deleteRequests.length}</Text>{deleteRequests.map((request) => <View key={request.id} style={card}><Text style={heading}>{request.user_name}</Text><Text style={body}>{request.email} · {request.phone}</Text><Text style={small}>Requested {new Date(request.requested_at).toLocaleString('en-IN')}</Text><Text style={body}>{request.reason}</Text><View style={{ flexDirection: 'row', gap: 8 }}><Pressable disabled={busy || !request.user_id} onPress={() => { const target = users.find((item) => item.id === request.user_id); if (target) removeUser(target, request.id); else setError('User account could not be matched to this request.') }} style={{ backgroundColor: '#fff1f0', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 11 }}><Text style={{ color: red, fontWeight: '800' }}>Approve & permanently delete</Text></Pressable><Action title="Reject" disabled={busy} onPress={() => confirmDanger('Reject deletion request', `Reject ${request.email}'s account deletion request?`, () => void run('Reject request', () => supabase.rpc('admin_reject_account_delete_request', { p_request_id: request.id, p_note: 'Rejected by administrator.' }), 'Deletion request rejected.'))} /></View></View>)}{!deleteRequests.length && <Text style={card}>No pending deletion requests.</Text>}</>}
     </ScrollView>}
     <Modal visible={!!selectedUser} transparent animationType="slide" onRequestClose={() => setSelectedUser(null)}><View style={{ flex: 1, backgroundColor: '#0f172a88', justifyContent: 'center', padding: 14, paddingTop: Math.max(14, insets.top + 8), paddingBottom: Math.max(14, insets.bottom + 8) }}><ScrollView contentContainerStyle={[card, { gap: 8 }]}><Text style={heading}>User details</Text>{selectedUser ? <><Detail label="Name" value={selectedUser.name} /><Detail label="Email" value={selectedUser.email} /><Detail label="Phone" value={selectedUser.phone} /><Detail label="Role / status" value={`${selectedUser.role} · ${selectedUser.isBlocked ? 'Blocked' : 'Active'}`} /><Detail label="Work status" value={selectedUser.workStatus || 'Not specified'} /><Detail label="Joined" value={selectedUser.joinedAt ? new Date(selectedUser.joinedAt).toLocaleDateString('en-IN') : '—'} /><Detail label="Plan" value={`${selectedUser.planName || 'None'}${selectedUser.subscribedUntil ? ` · until ${new Date(selectedUser.subscribedUntil).toLocaleDateString('en-IN')}` : ''}`} /><Detail label="Address" value={[selectedUser.address, selectedUser.city, selectedUser.state, selectedUser.pinCode].filter(Boolean).join(', ')} /><Detail label="HQ" value={selectedUser.hq} /><Detail label="Education" value={selectedUser.education.join(' · ')} /><Detail label="Experience" value={userExperienceDetails(selectedUser).join('\n') || `${selectedUser.experienceCount} entries`} />{Object.entries(selectedUser.profileData ?? {}).filter(([key, value]) => !['education','experience','photoPath','photo_url','resume'].includes(key) && typeof value === 'string' && value.trim()).map(([key, value]) => <Detail key={key} label={key.replace(/([A-Z])/g, ' $1')} value={String(value)} />)}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}><Action title={selectedUser.isBlocked ? 'Unblock' : 'Block'} disabled={busy || selectedUser.role === 'admin'} onPress={() => void blockUser(selectedUser, !selectedUser.isBlocked)} /><Action title="Close" onPress={() => setSelectedUser(null)} /></View></> : null}</ScrollView></View></Modal>
@@ -430,9 +456,87 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   </View>
 }
 
+function AdminProfilePanel({ email, name, joinedAt, mfaVerified, lastSyncedAt, resolvedTickets, refreshing, onRefresh }: {
+  email: string
+  name: string
+  joinedAt: string
+  mfaVerified: boolean | null
+  lastSyncedAt: number | null
+  resolvedTickets?: number
+  refreshing: boolean
+  onRefresh: () => void
+}) {
+  const adminName = name || email.split('@')[0] || 'Administrator'
+  const joined = joinedAt ? new Date(joinedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
+  const lastSync = lastSyncedAt ? `Just now · ${new Date(lastSyncedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : 'Not synced yet'
+  const mfaLabel = mfaVerified === true ? '2FA Active' : mfaVerified === false ? 'Not verified' : 'Checking'
+  const deviceLabel = Platform.OS === 'ios' ? 'iPhone / iPad' : Platform.OS === 'android' ? 'Android device' : 'Web session'
+  const [deviceLocation, setDeviceLocation] = useState<{ address: string; coordinates: string } | null>(null)
+  const [locationMessage, setLocationMessage] = useState('Requesting location permission…')
+  const [locationBusy, setLocationBusy] = useState(false)
+  const refreshDeviceLocation = useCallback(async () => {
+    setLocationBusy(true)
+    setLocationMessage('')
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync()
+      if (!permission.granted) throw new Error('Location permission was denied. Allow location access to see the device location.')
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest })
+      const coordinates = `${position.coords.latitude.toFixed(6)}, ${position.coords.longitude.toFixed(6)}`
+      let address = ''
+      try {
+        const [place] = await Location.reverseGeocodeAsync({ latitude: position.coords.latitude, longitude: position.coords.longitude })
+        if (place) address = [place.name, place.street, place.district, place.city, place.region, place.postalCode, place.country].filter(Boolean).filter((part, index, all) => all.indexOf(part) === index).join(', ')
+      } catch { /* Exact coordinates are still shown when reverse geocoding is unavailable. */ }
+      setDeviceLocation({ address, coordinates })
+    } catch (cause) {
+      setDeviceLocation(null)
+      setLocationMessage(cause instanceof Error ? cause.message : 'Current device location is unavailable.')
+    } finally { setLocationBusy(false) }
+  }, [])
+  useEffect(() => { void refreshDeviceLocation() }, [refreshDeviceLocation])
+  const metric = (title: string, value: string, detail: string, color: string) => <View key={title} style={{ flexBasis: '47%', flexGrow: 1, minWidth: 135, minHeight: 68, padding: 10, gap: 3, backgroundColor: '#fff', borderWidth: 1, borderColor: line, borderRadius: 12 }}><Text style={{ color: muted, fontSize: 10 }}>{title}</Text><Text numberOfLines={1} style={{ color, fontWeight: '800', fontSize: 14 }}>{value}</Text><Text style={{ color: muted, fontSize: 9 }}>{detail}</Text></View>
+  const infoRow = (icon: string, title: string, value: string) => <View key={title} style={{ minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: '#edf0f4', paddingVertical: 6 }}><Text style={{ width: 18, color: blue, fontSize: 13 }}>{icon}</Text><Text style={{ width: 82, color: muted, fontSize: 10 }}>{title}</Text><Text selectable style={{ flex: 1, color: navy, fontSize: 11, fontWeight: '600' }}>{value || '—'}</Text></View>
+  return <View style={{ gap: 9 }}>
+    <View style={{ ...card, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11 }}>
+      <View style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eaf0ff', borderWidth: 1, borderColor: '#d8e2f8' }}><Text style={{ color: blue, fontSize: 16, fontWeight: '900' }}>{adminName.slice(0, 1).toUpperCase()}</Text></View>
+      <View style={{ flex: 1, gap: 2 }}><Text style={{ color: navy, fontSize: 14, fontWeight: '900' }}>{adminName}</Text><View style={{ alignSelf: 'flex-start', backgroundColor: '#e7f7ef', borderRadius: 12, paddingHorizontal: 7, paddingVertical: 3 }}><Text style={{ color: '#137347', fontSize: 9, fontWeight: '800' }}>● Administrator</Text></View><Text numberOfLines={1} style={{ color: muted, fontSize: 10 }}>{email}</Text></View>
+    </View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+      {metric('Active Sessions', '1', 'Current authenticated session', blue)}
+      {metric('Access', 'Full Control', 'Administrator permissions', '#137347')}
+      {metric('Tickets Resolved', String(resolvedTickets ?? '—'), 'Support requests', blue)}
+      {metric('Verification', mfaLabel, 'Authenticator assurance', mfaVerified === true ? '#137347' : '#a15c00')}
+    </View>
+    <View style={card}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><Text style={heading}>Admin Status &amp; Sync</Text><Pressable accessibilityRole="button" accessibilityLabel="Refresh admin data" disabled={refreshing} onPress={onRefresh} style={{ minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 9, backgroundColor: '#eaf0ff', opacity: refreshing ? 0.6 : 1 }}><Text style={{ color: blue, fontWeight: '800', fontSize: 10 }}>{refreshing ? 'Refreshing…' : '↻ Refresh data'}</Text></Pressable></View>
+      <Text style={small}>Last sync: {lastSync}</Text>
+      {refreshing ? <Text style={{ color: blue, fontSize: 10 }}>Refreshing secure administrator data…</Text> : null}
+    </View>
+    <View style={card}>
+      <Text style={heading}>Account Information</Text>
+      {infoRow('♙', 'Name', adminName)}
+      {infoRow('✉', 'Email', email)}
+      {infoRow('◆', 'Role', 'Administrator')}
+      {infoRow('▦', 'Department', 'Administrator Console')}
+      {infoRow('▣', 'Joined', joined)}
+    </View>
+    <View style={card}>
+      <Text style={heading}>Session Security</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 9, borderRadius: 10, backgroundColor: '#e7f7ef' }}><Text style={{ color: '#137347', fontSize: 15 }}>✓</Text><View style={{ flex: 1 }}><Text style={{ color: '#137347', fontWeight: '800', fontSize: 11 }}>Protected Session (Authenticated)</Text><Text style={{ color: '#416b57', fontSize: 10 }}>{deviceLabel} · {mfaVerified === true ? '2FA verified' : mfaVerified === false ? '2FA not verified' : 'Verification status unavailable'}</Text></View></View>
+      <View style={{ gap: 5, paddingTop: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><Text style={{ color: navy, fontSize: 11, fontWeight: '800' }}>Current device location</Text><Pressable accessibilityRole="button" accessibilityLabel="Refresh current device location" disabled={locationBusy} onPress={() => void refreshDeviceLocation()} style={{ paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8, backgroundColor: '#eaf0ff', opacity: locationBusy ? 0.6 : 1 }}><Text style={{ color: blue, fontSize: 9, fontWeight: '800' }}>{locationBusy ? 'Locating…' : 'Refresh location'}</Text></Pressable></View>
+        {locationBusy ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><ActivityIndicator size="small" color={blue}/><Text style={{ color: muted, fontSize: 10 }}>Getting exact location from this device…</Text></View> : null}
+        {deviceLocation ? <><Text selectable style={{ color: navy, fontSize: 11, fontWeight: '600' }}>{deviceLocation.address || 'Address lookup unavailable'}</Text><Text selectable style={{ color: muted, fontSize: 10 }}>GPS coordinates: {deviceLocation.coordinates}</Text></> : null}
+        {!!locationMessage && !locationBusy ? <Text accessibilityRole="alert" style={{ color: locationMessage.toLowerCase().includes('denied') ? '#a15c00' : muted, fontSize: 10 }}>{locationMessage}</Text> : null}
+        <Text style={{ color: muted, fontSize: 9 }}>Shown only in this profile. Location is not saved or shared.</Text>
+      </View>
+    </View>
+  </View>
+}
+
 function Detail({ label: title, value }: { label: string; value: string }) { return <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: line }}><Text style={{ ...small, width: 95, color: navy, fontWeight: '800' }}>{title}</Text><Text selectable style={{ ...body, flex: 1 }}>{value || '—'}</Text></View> }
-function Header({ title, email, onExit, onRefresh }: { title: string; email: string; onExit: () => void; onRefresh: () => void }) {
-  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Pressable onPress={onExit} style={{ padding: 7 }}><Text style={{ color: blue, fontWeight: '800' }}>Sign out</Text></Pressable><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 10 }}>{email}</Text></View><Pressable onPress={onRefresh} style={{ padding: 10 }}><Text style={{ color: blue, fontWeight: '800' }}>Refresh</Text></Pressable></View>
+function Header({ title, email, onRefresh }: { title: string; email: string; onRefresh: () => void }) {
+  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 10 }}>{email}</Text></View><Pressable onPress={onRefresh} style={{ padding: 10 }}><Text style={{ color: blue, fontWeight: '800' }}>Refresh</Text></Pressable></View>
 }
 function Action({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) { return <Pressable disabled={disabled} onPress={onPress} style={{ backgroundColor: disabled ? '#94a3b8' : actionBlue, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 11, alignItems: 'center' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{title}</Text></Pressable> }
 function Pill({ text }: { text: string }) { return <View style={{ backgroundColor: '#edf3ff', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 7 }}><Text style={{ color: blue, fontSize: 12, fontWeight: '700' }}>{text}</Text></View> }

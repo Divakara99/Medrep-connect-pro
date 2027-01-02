@@ -89,6 +89,10 @@ try {
   const app = await readFile(new URL('../expo-app/App.tsx', import.meta.url), 'utf8')
   assert.match(app, /accessibilityLabel=\{`\$\{expanded \? 'Hide' : 'View'\} ticket \$\{row\.subject\}, status \$\{statusLabel\}`\}/, 'support ticket cards are accessible, clickable controls')
   assert.match(app, /setExpandedTicketId\(expanded \? null : row\.id\)/, 'tapping a ticket toggles its details open and closed')
+  assert.match(app, /Search FAQs or articles/, 'support provides a searchable help entry point')
+  assert.match(app, /My Tickets \(\{rows\.length\}\)/, 'support offers a My Tickets shortcut with the live count')
+  assert.match(app, /Ticket tracking[\s\S]*Open[\s\S]*Resolved/, 'support ticket tracking includes status filters')
+  assert.match(app, /\{description\.length\} \/ 4000/, 'the ticket description shows its character count')
   await db.exec(migration)
   await db.exec(migration) // Repeatable migration must keep the same rules.
 

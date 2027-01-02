@@ -29,7 +29,7 @@ assert.match(webCard, /absolute right-2 top-1\.5 flex items-center gap-0\.5/, 'w
 assert.ok(webCard.indexOf('absolute right-2 top-1.5') < webCard.indexOf('Footer strip'), 'web card actions appear above the metadata footer')
 assert.match(nativeApp, /accessibilityLabel=\{saved \? `Remove \$\{job\.title\} from saved jobs` : `Save \$\{job\.title\}`\}/, 'Expo bookmark is accessible and reflects saved state')
 assert.match(nativeApp, /accessibilityLabel=\{`Share \$\{job\.title\}`\}/, 'Expo job card has an accessible share action')
-assert.match(nativeApp, /position: 'absolute', top: 0, right: 0, flexDirection: 'row'/, 'Expo share and save symbols sit beside the job title')
+assert.match(nativeApp, /<View style=\{s\.jobTop\}>[\s\S]*accessibilityLabel=\{saved \?[\s\S]*s\.cardIconButton[\s\S]*accessibilityLabel=\{`Share \$\{job\.title\}`\}/, 'Expo share and save symbols sit inline beside the company header')
 assert.match(nativeApp, /const shareText = formatJobShare\(job\)/, 'Expo cards use the formatted share text builder')
 assert.match(nativeApp, /\*Job Title:\* \$\{cleanJobTitle\(job\.title\)\}/, 'Expo share formats the title as a WhatsApp bold field')
 assert.match(nativeApp, /\*Company:\* \$\{job\.company\.trim\(\)\}/, 'Expo share includes the now-public company name')

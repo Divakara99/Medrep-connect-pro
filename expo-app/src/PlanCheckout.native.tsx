@@ -13,16 +13,11 @@ export default function PlanCheckout(props: CheckoutProps) {
   // Sideload/test builds can offer both channels; Play Billing is enabled only
   // when Google recognizes the installation/account as eligible for the app.
   if (ANDROID_BILLING_CHANNEL === 'google_play') return <GooglePlayPlanCheckout {...props} />
-  return <View style={{ gap: 12 }}>
-    <Text style={{ color: '#334155', fontSize: 12, fontWeight: '800' }}>Choose a payment method</Text>
-    <View style={{ gap: 6, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' }}>
-      <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Razorpay</Text>
-      <RazorpayPlanCheckout {...props} />
-    </View>
-    <View style={{ gap: 6, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' }}>
-      <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Google Play</Text>
-      <Text style={{ color: '#64748b', fontSize: 10 }}>Requires an eligible installation from Google Play.</Text>
-      <GooglePlayPlanCheckout {...props} />
+  return <View style={{ gap: 7 }}>
+    <Text style={{ color: '#334155', fontSize: 11, fontWeight: '800' }}>Choose a payment method</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
+      <View style={{ flex: 1, minWidth: 0, padding: 6, borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0' }}><RazorpayPlanCheckout {...props} /></View>
+      <View style={{ flex: 1, minWidth: 0, padding: 6, borderRadius: 10, borderWidth: 1, borderColor: '#e2e8f0' }}><GooglePlayPlanCheckout {...props} /></View>
     </View>
   </View>
 }
@@ -78,12 +73,9 @@ function RazorpayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
     } finally { setBusy(false) }
   }
 
-  return <View style={{ gap: 6 }}>
-    <Text style={{ color: '#64748b', fontSize: 11 }}>Secure checkout · Razorpay</Text>
-    <Pressable disabled={busy} onPress={() => void buy()} style={{ alignSelf: 'flex-start', borderRadius: 11, backgroundColor: '#1D4ED8', paddingHorizontal: 15, paddingVertical: 11, opacity: busy ? 0.6 : 1 }}>
-      {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 13 }}>Buy with Razorpay</Text>}
-    </Pressable>
-  </View>
+  return <Pressable accessibilityRole="button" accessibilityLabel="Buy with Razorpay" disabled={busy} onPress={() => void buy()} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#1D4ED8', paddingHorizontal: 6, paddingVertical: 7, opacity: busy ? 0.6 : 1 }}>
+    {busy ? <ActivityIndicator size="small" color="#ffffff" /> : <Text numberOfLines={1} style={{ color: '#ffffff', fontWeight: '800', fontSize: 10 }}>Razorpay</Text>}
+  </Pressable>
 }
 
 function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
@@ -197,15 +189,15 @@ function GooglePlayPlanCheckout({ plan, userId, onActivated }: CheckoutProps) {
     } finally { setBusy(false) }
   }
 
-  return <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-    {productsLoading ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><ActivityIndicator size="small" color="#1748dc"/><Text style={{ color: '#64748b', fontSize: 11 }}>Loading Google Play price…</Text></View> : null}
-    {storeError ? <View style={{ width: '100%', gap: 4 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 11 }}>{storeError}</Text><Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 11 }}>Retry Google Play product fetch</Text></Pressable></View> : null}
-    {!connected && Platform.OS === 'android' ? <Text style={{ width: '100%', color: '#64748b', fontSize: 11 }}>Connecting to Google Play…</Text> : null}
-    <Pressable disabled={busy || productsLoading || Boolean(storeError) || !product} onPress={() => void buy()} style={{ borderRadius: 11, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 13, paddingVertical: 9, opacity: busy || productsLoading || Boolean(storeError) || !product ? 0.55 : 1 }}>
-      <Text style={{ color: '#1748dc', fontWeight: '800', fontSize: 12 }}>{busy ? 'Verifying…' : `Buy with Google Play${storePrice ? ` · ${storePrice}` : ''}`}</Text>
+  return <View style={{ flex: 1, minWidth: 0, alignItems: 'stretch', gap: 3 }}>
+    {productsLoading ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}><ActivityIndicator size="small" color="#1748dc"/><Text numberOfLines={1} style={{ color: '#64748b', fontSize: 9 }}>Loading price…</Text></View> : null}
+    {storeError ? <View style={{ width: '100%', gap: 3 }}><Text accessibilityRole="alert" style={{ color: '#b42318', fontSize: 9 }}>{storeError}</Text><Pressable disabled={productsLoading || !connected} onPress={() => void loadStoreProduct()}><Text style={{ color: '#1748dc', fontWeight: '700', fontSize: 9 }}>Retry Play price</Text></Pressable></View> : null}
+    {!connected && Platform.OS === 'android' ? <Text numberOfLines={1} style={{ color: '#64748b', fontSize: 9 }}>Connecting…</Text> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel="Buy with Google Play" disabled={busy || productsLoading || Boolean(storeError) || !product} onPress={() => void buy()} style={{ minHeight: 34, width: '100%', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#1748dc', paddingHorizontal: 5, paddingVertical: 7, opacity: busy || productsLoading || Boolean(storeError) || !product ? 0.55 : 1 }}>
+      <Text numberOfLines={1} style={{ color: '#1748dc', fontWeight: '800', fontSize: 10 }}>{busy ? 'Verifying…' : `Google Play${storePrice ? ` · ${storePrice}` : ''}`}</Text>
     </Pressable>
-    <Pressable accessibilityLabel="Restore Google Play purchases" disabled={busy} onPress={() => void restore()} style={{ padding: 8 }}>
-      <Text style={{ color: '#64748b', fontSize: 11, fontWeight: '700' }}>Restore</Text>
+    <Pressable accessibilityLabel="Restore Google Play purchases" disabled={busy} onPress={() => void restore()} style={{ alignSelf: 'center', paddingHorizontal: 5, paddingVertical: 2 }}>
+      <Text style={{ color: '#64748b', fontSize: 9, fontWeight: '700' }}>Restore</Text>
     </Pressable>
   </View>
 }

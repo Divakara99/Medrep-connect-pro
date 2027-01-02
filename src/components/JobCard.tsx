@@ -3,7 +3,7 @@ import { unlockButtonLabel, type UnlockStage } from '../data/adConfig'
 import { rolePositionLabel, type Job } from '../data/jobs'
 import { CATEGORY_FIELDS, isVacancyCategory } from '../data/vacancyCategories'
 import { salaryParts } from '../data/salaryText'
-import { isPharmaSalesCategory, parseHeadquarters } from '../data/vacancyRules'
+import { parseHeadquarters } from '../data/vacancyRules'
 import { useUnlockWindow } from './useUnlockWindow'
 import { ShareJobButton } from './ShareJobButton'
 
@@ -85,8 +85,8 @@ export function JobCard({
   // require job.company here. The app supplies this callback only for free users
   // on Android; subscribers, the website and already-unlocked cards omit it.
   const showUnlockButton = Boolean(onWatchUnlock && !companyUnlocked)
-  const applyAccessibleLabel = 'Choose how to apply'
-  const applyLabel = 'Apply'
+  const applyAccessibleLabel = 'Apply now — choose how to apply'
+  const applyLabel = 'Apply now'
   const unlockCompactLabel = unlockStage === 'loading'
     ? 'Loading…'
     : unlockStage === 'watching'
@@ -95,8 +95,11 @@ export function JobCard({
         ? 'Verifying…'
         : 'Watch video'
   const salary = salaryParts(job.salary)
-  const isPharmaRole = isPharmaSalesCategory(job.category)
-  const hqEntries = isPharmaRole ? parseHeadquarters(job.hq) : []
+  const hqEntries = parseHeadquarters(job.hq)
+  const metaText = (key: string) => typeof job.meta?.[key] === 'string' ? String(job.meta[key]).trim() : ''
+  const city = metaText('city')
+  const state = metaText('state')
+  const locationText = city && state ? `${city}, ${state}` : state && job.location.trim() ? (job.location.toLowerCase().includes(state.toLowerCase()) ? job.location : `${job.location.trim()}, ${state}`) : city || job.location.trim()
   const categoryFields = isVacancyCategory(job.category) ? CATEGORY_FIELDS[job.category] : null
   const companyRelevant = categoryFields ? [...categoryFields.required, ...categoryFields.optional].some((field) => field.key === 'company_name') : true
   const metaSummary = [...(categoryFields?.required ?? []), ...(categoryFields?.optional ?? [])]
@@ -135,11 +138,11 @@ export function JobCard({
             </div>
           ))}
 
-          {(job.location.trim() || hqEntries.length > 0) && <div className="mt-0.5 flex items-start gap-1">
+          {(locationText || hqEntries.length > 0) && <div className="mt-0.5 flex items-start gap-1">
             <PinIcon className="mt-0.5 h-3 w-3 shrink-0 text-[#4b57c8]" />
             <div className="min-w-0 break-words text-[11px] font-medium !leading-tight text-slate-700">
-              {job.location.trim() && <span>{job.location}</span>}
-              {hqEntries.length > 0 && <span className="font-medium text-slate-500">{job.location.trim() ? ' · ' : ''}HQ {hqEntries.join(', ')}</span>}
+              {locationText && <span>City / State: {locationText}</span>}
+              {hqEntries.length > 0 && <span className="font-medium text-slate-500">{locationText ? ' · ' : ''}HQ: {hqEntries.join(', ')}</span>}
             </div>
           </div>}
 
@@ -148,6 +151,7 @@ export function JobCard({
           {salary.amount && (
             <div className="mt-0.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1 gap-y-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-emerald-900 ring-1 ring-emerald-200/80">
               <MoneyIcon className="h-3 w-3 shrink-0 translate-y-[2px] text-emerald-700" />
+              <span className="text-[9px] font-extrabold uppercase tracking-wide">Salary:</span>
               <span className="break-words text-[11px] font-extrabold !leading-tight">{salary.amount}</span>
               {salary.unit && <span className="text-[11px] font-semibold !leading-tight">{salary.unit}</span>}
             </div>
@@ -165,9 +169,9 @@ export function JobCard({
       {/* Footer strip: the tags that describe the role, then freshness. */}
       <div className="flex flex-wrap items-center gap-1 border-t border-[#eef1f8] px-2.5 py-1 sm:px-3">
         {job.experience?.trim() && <span className="max-w-full rounded-full bg-sky-50 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-sky-800 ring-1 ring-sky-100">{job.experience}</span>}
-        <span className="max-w-full rounded-full bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-violet-800 ring-1 ring-violet-100">{rolePositionLabel(job)}</span>
-        {isPharmaRole && job.division && (
-          <span className="max-w-full rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-indigo-800 ring-1 ring-indigo-100">{job.division}</span>
+        <span className="max-w-full rounded-full bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-violet-800 ring-1 ring-violet-100">Role: {rolePositionLabel(job)}</span>
+        {job.division?.trim() && (
+          <span className="max-w-full rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-indigo-800 ring-1 ring-indigo-100">Division: {job.division.trim()}</span>
         )}
         {job.pinned && (
           <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold !leading-tight text-amber-900">★ Pinned</span>

@@ -1,5 +1,6 @@
 import 'react-native-url-polyfill/auto'
 import { createClient } from '@supabase/supabase-js'
+import { Platform } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
 
 // These are the same public Supabase project credentials used by the current
@@ -8,18 +9,39 @@ import * as SecureStore from 'expo-secure-store'
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://lmhmbrusjizncumrufsx.supabase.co'
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_4uiy6UZHkIjzAZssMfLWKQ_TwG6x7fC'
 
+// Expo SecureStore is native-only. Expo web previews use sessionStorage solely
+// for the Supabase auth session; no profile, jobs, or other app data is cached.
+const authStorage = {
+  getItem: async (key: string): Promise<string | null> => {
+    if (Platform.OS === 'web') {
+      try { return globalThis.sessionStorage?.getItem(key) ?? null } catch { return null }
+    }
+    return SecureStore.getItemAsync(key)
+  },
+  setItem: async (key: string, value: string): Promise<void> => {
+    if (Platform.OS === 'web') {
+      try { globalThis.sessionStorage?.setItem(key, value) } catch { /* storage can be blocked */ }
+      return
+    }
+    await SecureStore.setItemAsync(key, value)
+  },
+  removeItem: async (key: string): Promise<void> => {
+    if (Platform.OS === 'web') {
+      try { globalThis.sessionStorage?.removeItem(key) } catch { /* storage can be blocked */ }
+      return
+    }
+    await SecureStore.deleteItemAsync(key)
+  },
+}
+
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     autoRefreshToken: true,
     detectSessionInUrl: false,
-    // The refresh token is an auth credential, not app state; keep it in the
-    // platform secure store. Profile, saved jobs, and application state stay in Supabase.
+    // The refresh token is an auth credential, not app state; use the platform
+    // secure store on native, and tab-scoped sessionStorage on web.
     persistSession: true,
-    storage: {
-      getItem: (key) => SecureStore.getItemAsync(key),
-      setItem: (key, value) => SecureStore.setItemAsync(key, value),
-      removeItem: (key) => SecureStore.deleteItemAsync(key),
-    },
+    storage: authStorage,
     storageKey: 'mrc_supabase_auth_v1',
   },
 })
@@ -30,6 +52,8 @@ export type Vacancy = {
   title: string
   company: string
   location: string
+  city?: string
+  state?: string
   category: string
   rolePosition?: string
   salary?: string

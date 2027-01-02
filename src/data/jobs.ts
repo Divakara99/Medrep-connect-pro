@@ -15,14 +15,14 @@ export type JobCategory =
   | 'IT' | 'Healthcare' | 'Insurance' | 'FMCG' | 'Field'
   | 'MR / Business Executive' | 'ASM / ABM' | 'RSM / RM' | 'ZSM / NSM'
   | 'E-Commerce / Quick Commerce' | 'FMCG Sales (SO / TSI / DSR)' | 'Part-Time / Freelance'
-  | 'Work From Home (WFH)' | 'Hospital / Institutional (KAM)' | 'Delivery / Logistics' | 'Others / General' | 'All'
+  | 'Work From Home (WFH)' | 'Hospital / Institutional (KAM)' | 'Delivery / Logistics' | 'Other' | 'Others / General' | 'All'
 
 export const CATEGORIES: JobCategory[] = [
   'All', 'MR', 'ABM', 'Part-time', 'E-commerce', 'Finance', 'Banking',
   'IT', 'Healthcare', 'Insurance', 'FMCG', 'Field',
   'MR / Business Executive', 'ASM / ABM', 'RSM / RM', 'ZSM / NSM',
   'E-Commerce / Quick Commerce', 'FMCG Sales (SO / TSI / DSR)', 'Part-Time / Freelance',
-  'Work From Home (WFH)', 'Hospital / Institutional (KAM)', 'Delivery / Logistics', 'Others / General',
+  'Work From Home (WFH)', 'Hospital / Institutional (KAM)', 'Delivery / Logistics', 'Other', 'Others / General',
 ]
 
 export const CATEGORY_PRIORITY: Record<JobCategory, number> = {
@@ -31,7 +31,7 @@ export const CATEGORY_PRIORITY: Record<JobCategory, number> = {
   IT: 9, Insurance: 10,
   'MR / Business Executive': 0, 'ASM / ABM': 1, 'RSM / RM': 2, 'ZSM / NSM': 3,
   'E-Commerce / Quick Commerce': 6, 'FMCG Sales (SO / TSI / DSR)': 4, 'Part-Time / Freelance': 5,
-  'Work From Home (WFH)': 8, 'Hospital / Institutional (KAM)': 2, 'Delivery / Logistics': 7, 'Others / General': 9,
+  'Work From Home (WFH)': 8, 'Hospital / Institutional (KAM)': 2, 'Delivery / Logistics': 7, 'Other': 9, 'Others / General': 9,
   All: 99,
 }
 
