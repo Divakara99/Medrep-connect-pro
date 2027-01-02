@@ -6,6 +6,7 @@ import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { strToU8, zipSync } from 'fflate'
 import * as Location from 'expo-location'
+import { APP_VERSION_LABEL } from './src/appVersion'
 import { supabase } from './src/supabase'
 import { CATEGORY_FIELDS, UNIVERSAL_OPTIONAL, UNIVERSAL_REQUIRED, VACANCY_CATEGORIES, isVacancyCategory, type VacancyCategory, type VacancyField } from '../src/data/vacancyCategories'
 const navy = '#172554', blue = '#1D4ED8', actionBlue = '#2563EB', muted = '#64748b', line = '#e2e8f0', red = '#b42318'
@@ -173,6 +174,7 @@ function buildUsersWorkbook(users: ConsoleUser[]): Uint8Array {
 function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }) {
   const insets = useSafeAreaInsets()
   const [tab, setTab] = useState<ConsoleTab>('Overview')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [stats, setStats] = useState<Record<string, any> | null>(null)
   const [adminIdentity, setAdminIdentity] = useState<{ name: string; joinedAt: string; mfaVerified: boolean | null }>({ name: '', joinedAt: '', mfaVerified: null })
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
@@ -348,6 +350,17 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     }), 'Plan saved to Supabase.')
     setPlanDraft(null)
   }
+  async function callVacancyContact(item: ConsoleVacancy) {
+    const rawPhone = String(item.data?.phone ?? item.data?.contact ?? '').trim()
+    const phone = rawPhone.split(/[;,]/, 1)[0].replace(/[^+\d]/g, '')
+    if (!phone || phone.replace(/\D/g, '').length < 10) {
+      setError('No valid hiring contact number is available for this vacancy.')
+      return
+    }
+    try { await Linking.openURL(`tel:${phone}`) }
+    catch { setError('The phone dialer could not be opened.') }
+  }
+
   async function saveVacancy() {
     if (!vacancyDraft) return
     const item = vacancyDraft
@@ -407,7 +420,8 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
   }
 
   const tabs: ConsoleTab[] = ['Overview', 'Users', 'Vacancies', 'Plans', 'Tickets', 'Delete Requests', 'Profile', 'Settings']
-  const nav = <ScrollView horizontal style={{ flexGrow: 0, flexShrink: 0, height: 48 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ minHeight: 48, alignItems: 'center', paddingHorizontal: 12, gap: 7 }}>{tabs.map((item) => <Pressable key={item} onPress={() => { setTab(item); setQuery('') }} style={{ minHeight: 32, justifyContent: 'center', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tab === item ? blue : '#eaf0ff' }}><Text style={{ color: tab === item ? '#fff' : blue, fontWeight: '800', fontSize: 11 }}>{item}{item === 'Delete Requests' && deleteRequests.length ? ` · ${deleteRequests.length}` : ''}</Text></Pressable>)}</ScrollView>
+  const tabIcons: Record<ConsoleTab, keyof typeof Ionicons.glyphMap> = { Overview: 'grid-outline', Users: 'people-outline', Vacancies: 'briefcase-outline', Plans: 'card-outline', Tickets: 'chatbubble-ellipses-outline', 'Delete Requests': 'trash-outline', Profile: 'person-outline', Settings: 'settings-outline' }
+  const nav = <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}><View style={{ flex: 1, flexDirection: 'row', backgroundColor: '#0f172a88' }}><View style={{ width: '84%', maxWidth: 360, backgroundColor: '#f4f7fb', paddingTop: Math.max(18, insets.top + 10), paddingBottom: Math.max(16, insets.bottom + 10), paddingHorizontal: 14 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 3, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: line }}><Image source={require('./assets/icon.png')} style={{ width: 40, height: 40, borderRadius: 12 }}/><View style={{ flex: 1 }}><Text style={{ color: navy, fontWeight: '900', fontSize: 15 }}>Admin menu</Text><Text style={{ color: muted, fontSize: 10 }}>{APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#eaf0ff' }}><Ionicons name="close" size={21} color={blue}/></Pressable></View><ScrollView contentContainerStyle={{ gap: 6, paddingTop: 12 }}>{tabs.map((item) => { const selected = tab === item; return <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => { setTab(item); setQuery(''); setMenuOpen(false) }} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12, backgroundColor: selected ? blue : '#fff' }}><Ionicons name={tabIcons[item]} size={19} color={selected ? '#fff' : blue}/><Text style={{ flex: 1, color: selected ? '#fff' : navy, fontSize: 13, fontWeight: '800' }}>{item}</Text>{item === 'Delete Requests' && deleteRequests.length > 0 ? <Text style={{ color: selected ? blue : '#fff', backgroundColor: selected ? '#fff' : red, overflow: 'hidden', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: '900' }}>{deleteRequests.length}</Text> : null}</Pressable> })}</ScrollView><Text style={{ color: muted, fontSize: 10, paddingHorizontal: 4, paddingTop: 12 }}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close administrator menu" onPress={() => setMenuOpen(false)} style={{ flex: 1 }} /></View></Modal>
   const searchBox = <TextInput value={query} onChangeText={setQuery} placeholder="Search" placeholderTextColor="#94a3b8" style={inputStyle} />
   const statCard = (title: string, value: string | number, target: ConsoleTab, detail?: string) => <Pressable key={title} accessibilityRole="button" onPress={() => { setTab(target); setQuery(''); if (title === 'Total users') setFilter('All'); else if (title === 'Blocked users') setFilter('Blocked'); else if (title === 'Active users') setFilter('Active'); else if (title === 'Active subscriptions') { setFilter('Subscribed'); setTab('Users') } else if (title === 'Active vacancies') setVacancyFilter('Active'); else if (title === 'On hold') setVacancyFilter('On hold'); else if (title === 'Expired vacancies') setVacancyFilter('Expired') }} style={[card, { padding: 10, gap: 3, flexBasis: '47%', flexGrow: 1, minHeight: 76 }]}><Text style={small}>{title} ›</Text><Text style={{ ...heading, fontSize: 20, color: blue }}>{value}</Text>{detail ? <Text style={small}>{detail}</Text> : null}</Pressable>
   async function exportUsers() {
@@ -431,7 +445,7 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
     </View>
   }
   return <View style={{ flex: 1, backgroundColor: darkMode ? '#0f172a' : '#f4f7fb' }}>
-    <Header title="Administrator console" email={email} onRefresh={() => void reload()} />
+    <Header title="Administrator console" email={email} onRefresh={() => void reload()} onMenu={() => setMenuOpen(true)} />
     {nav}
     {!!error && <Text accessibilityRole="alert" style={[errorBox, { marginHorizontal: 14, marginTop: 4 }]}>{error}</Text>}
     {!!notice && <Text style={[successBox, { marginHorizontal: 14, marginTop: 4 }]}>{notice}</Text>}
@@ -465,10 +479,15 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
           const archived = item.data?.deleted === true || item.data?.deleted === 'true'
           const statusMatches = vacancyFilter === 'All' || (vacancyFilter === 'Archived' ? archived : !archived && (vacancyFilter === 'On hold' ? item.status === 'on_hold' : vacancyFilter === 'Expired' ? item.status === 'expired' || Boolean(item.expires_at && Date.parse(item.expires_at) <= Date.now()) : item.status === 'active'))
           return statusMatches && (!query || `${item.data?.title} ${item.data?.company} ${item.data?.location}`.toLowerCase().includes(query.toLowerCase()))
-        }).map((item) => <View key={item.id} style={card}>
-          <Pressable accessibilityRole="button" onPress={() => setSelectedVacancy(item)}><Text style={heading}>{item.data?.title ?? 'Untitled vacancy'} ›</Text><Text style={body}>{item.data?.company ?? ''} · {item.data?.location ?? ''}</Text><Text style={small}>Status: {item.data?.deleted ? 'archived' : item.status} · Posted by {String(item.data?.postedBy ?? 'Unknown')} · {item.id} · Tap for details</Text></Pressable>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}><Action title="Edit" disabled={busy} onPress={() => setVacancyDraft({ ...item, data: { ...item.data } })} /><Action title={item.status === 'on_hold' ? 'Unhold' : 'Hold'} disabled={busy} onPress={() => void setVacancyStatus(item, item.status === 'on_hold' ? 'active' : 'on_hold')} /><Action title={item.data?.deleted ? 'Restore' : 'Archive'} disabled={busy} onPress={() => item.data?.deleted ? void run('Restore vacancy', () => supabase.from('vacancies').update({ data: { ...item.data, deleted: false }, status: 'active' }).eq('id', item.id), 'Vacancy restored.') : void archiveVacancy(item)} /><Pressable disabled={busy} onPress={() => void permanentlyDeleteVacancy(item)} style={{ backgroundColor: '#fff1f0', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 11 }}><Text style={{ color: red, fontWeight: '800' }}>Permanently delete</Text></Pressable></View>
-        </View>)}
+        }).map((item) => {
+          const posterPhone = String(item.data?.phone ?? item.data?.contact ?? '').trim()
+          const posterName = String(item.data?.postedBy ?? '').trim() || 'Unknown poster'
+          const postedAt = item.data?.postedAt
+          return <View key={item.id} style={card}>
+            <Pressable accessibilityRole="button" onPress={() => setSelectedVacancy(item)}><Text style={heading}>{item.data?.title ?? 'Untitled vacancy'} ›</Text><Text style={body}>{item.data?.company ?? ''} · {item.data?.location ?? ''}</Text><Text style={small}>Status: {item.data?.deleted ? 'archived' : item.status} · Posted by {posterName}</Text><Text style={small}>Posted {formatVacancyPostDate(postedAt)} · {vacancyAgeLabel(postedAt)} · ID {item.id}</Text>{posterPhone ? <Text style={small}>Hiring contact: {posterPhone}</Text> : <Text style={small}>Hiring contact number not available</Text>}</Pressable>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{posterPhone ? <Action title="Call contact" disabled={busy} onPress={() => void callVacancyContact(item)} /> : null}<Action title="Edit" disabled={busy} onPress={() => setVacancyDraft({ ...item, data: { ...item.data } })} /><Action title={item.status === 'on_hold' ? 'Unhold' : 'Hold'} disabled={busy} onPress={() => void setVacancyStatus(item, item.status === 'on_hold' ? 'active' : 'on_hold')} /><Action title={item.data?.deleted ? 'Restore' : 'Archive'} disabled={busy} onPress={() => item.data?.deleted ? void run('Restore vacancy', () => supabase.from('vacancies').update({ data: { ...item.data, deleted: false }, status: 'active' }).eq('id', item.id), 'Vacancy restored.') : void archiveVacancy(item)} /><Pressable disabled={busy} onPress={() => void permanentlyDeleteVacancy(item)} style={{ backgroundColor: '#fff1f0', paddingHorizontal: 12, paddingVertical: 11, borderRadius: 11 }}><Text style={{ color: red, fontWeight: '800' }}>Permanently delete</Text></Pressable></View>
+          </View>
+        })}
       </>}
       {tab === 'Plans' && <>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={heading}>Plans · {plans.length}</Text><Action title="+ New plan" onPress={() => setPlanDraft({ id: '', title: '', days: 30, amount_paise: 10000, tagline: '', popular: false, active: true, features: [] })} /></View>
@@ -511,7 +530,6 @@ function AdminDashboard({ email, onExit }: { email: string; onExit: () => void }
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}><View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: darkMode ? '#26344c' : '#f1f5f9' }}><Ionicons name="settings-outline" size={24} color={darkMode ? '#dbeafe' : '#475569'}/></View><View style={{ flex: 1 }}><Text style={{ color: darkMode ? '#f8fafc' : navy, fontSize: 22, fontWeight: '900' }}>Settings</Text><Text style={{ color: darkMode ? '#cbd5e1' : muted, fontSize: 12 }}>Admin console preferences</Text></View></View>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 13, borderRadius: 12, backgroundColor: darkMode ? '#172b45' : '#eff6ff', borderWidth: 1, borderColor: darkMode ? '#36577e' : '#bfdbfe' }}><Ionicons name="server-outline" size={19} color={blue}/><Text style={{ flex: 1, color: darkMode ? '#dbeafe' : '#1e3a5f', fontSize: 12, lineHeight: 18 }}>Data is loaded from the active Supabase admin session. Use refresh to sync users, vacancies, plans and support requests.</Text></View>
         <Pressable accessibilityRole="button" disabled={loading} onPress={() => void reload()} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 12, backgroundColor: blue, opacity: loading ? 0.65 : 1 }}><Ionicons name="refresh" size={19} color="#fff"/><Text style={{ color: '#fff', fontSize: 14, fontWeight: '800' }}>{loading ? 'Refreshing…' : 'Refresh dashboard'}</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setTab('Profile')} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: darkMode ? '#202b3d' : '#fff' }}><Ionicons name="person-outline" size={18} color={blue}/><Text style={{ color: blue, fontSize: 13, fontWeight: '800' }}>Open Profile</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={onExit} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#f1b9b8', backgroundColor: '#fff4f3' }}><Ionicons name="log-out-outline" size={18} color={red}/><Text style={{ color: red, fontWeight: '800', fontSize: 13 }}>Sign out</Text></Pressable>
         <View style={{ height: 1, backgroundColor: darkMode ? '#334155' : line, marginTop: 4 }}/>
         <Text style={{ color: darkMode ? '#f8fafc' : navy, fontSize: 14, fontWeight: '800' }}>Session &amp; Sync</Text>
@@ -601,6 +619,7 @@ function AdminProfilePanel({ email, name, joinedAt, mfaVerified, lastSyncedAt, r
       {infoRow('◆', 'Role', 'Administrator')}
       {infoRow('▦', 'Department', 'Administrator Console')}
       {infoRow('▣', 'Joined', joined)}
+      {infoRow('ⓥ', 'App version', APP_VERSION_LABEL)}
     </View>
     <View style={card}>
       <Text style={heading}>Session Security</Text>
@@ -617,8 +636,29 @@ function AdminProfilePanel({ email, name, joinedAt, mfaVerified, lastSyncedAt, r
 }
 
 function Detail({ label: title, value }: { label: string; value: string }) { return <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: line }}><Text style={{ ...small, width: 95, color: navy, fontWeight: '800' }}>{title}</Text><Text selectable style={{ ...body, flex: 1 }}>{value || '—'}</Text></View> }
-function Header({ title, email, onRefresh }: { title: string; email: string; onRefresh: () => void }) {
-  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 10 }}>{email}</Text></View><Pressable onPress={onRefresh} style={{ padding: 10 }}><Text style={{ color: blue, fontWeight: '800' }}>Refresh</Text></Pressable></View>
+function vacancyPostedAt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value < 1_000_000_000_000 ? value * 1000 : value
+  if (typeof value === 'string' && value.trim()) {
+    const numeric = Number(value)
+    if (Number.isFinite(numeric) && numeric > 0) return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+function vacancyAgeLabel(value: unknown): string {
+  const timestamp = vacancyPostedAt(value)
+  if (timestamp === null) return 'Posting age unavailable'
+  const days = Math.max(0, Math.floor((Date.now() - timestamp) / 86_400_000))
+  return days === 0 ? 'Posted today' : days === 1 ? '1 day old' : `${days} days old`
+}
+function formatVacancyPostDate(value: unknown): string {
+  const timestamp = vacancyPostedAt(value)
+  return timestamp === null ? 'Date not available' : new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function Header({ title, email, onRefresh, onMenu }: { title: string; email: string; onRefresh: () => void; onMenu: () => void }) {
+  return <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 7, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: line }}><Pressable accessibilityRole="button" accessibilityLabel="Open administrator menu" onPress={onMenu} hitSlop={8} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: '#eef3ff' }}><Ionicons name="menu" size={24} color={blue}/></Pressable><Image source={require('./assets/icon.png')} style={{ width: 30, height: 30, borderRadius: 9 }} /><View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: navy, fontWeight: '800' }}>{title}</Text><Text numberOfLines={1} style={{ color: muted, fontSize: 9 }}>{email}</Text><Text style={{ color: blue, fontSize: 9, fontWeight: '700' }}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View><Pressable accessibilityRole="button" onPress={onRefresh} style={{ padding: 8 }}><Text style={{ color: blue, fontWeight: '800', fontSize: 12 }}>Refresh</Text></Pressable></View>
 }
 function Action({ title, onPress, disabled = false }: { title: string; onPress: () => void; disabled?: boolean }) { return <Pressable disabled={disabled} onPress={onPress} style={{ backgroundColor: disabled ? '#94a3b8' : actionBlue, paddingHorizontal: 14, paddingVertical: 11, borderRadius: 11, alignItems: 'center' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{title}</Text></Pressable> }
 function Pill({ text }: { text: string }) { return <View style={{ backgroundColor: '#edf3ff', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 7 }}><Text style={{ color: blue, fontSize: 12, fontWeight: '700' }}>{text}</Text></View> }

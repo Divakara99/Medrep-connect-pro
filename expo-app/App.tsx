@@ -11,6 +11,7 @@ import type { Session } from '@supabase/supabase-js'
 import type { ScrollViewInstance } from 'react-native'
 import { formatMobile, isContactUnlocked, loadVacancies, supabase, whatsappNumber, type Vacancy } from './src/supabase'
 import { listSavedVacancyIds, setVacancySaved } from './src/savedVacancies'
+import { APP_VERSION_LABEL } from './src/appVersion'
 import PlanCheckout from './src/PlanCheckout'
 import AccountHub from './src/AccountHub.native'
 import LegalPage from './src/LegalPage.native'
@@ -246,6 +247,7 @@ export default function App() {
   const locationHeartbeat = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastSharedLocation = useRef<{ latitude: number; longitude: number; accuracy: number | null } | null>(null)
   const locationPromptedUser = useRef<string | null>(null)
+  const locationPermissionPromptedAtLaunch = useRef(false)
   const [resumes, setResumes] = useState<ResumeRecord[]>([])
   const [resumeBusy, setResumeBusy] = useState(false)
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
@@ -324,6 +326,20 @@ export default function App() {
   }, [session, writeLiveLocation])
 
   useEffect(() => {
+    if (Platform.OS !== 'android' || locationPermissionPromptedAtLaunch.current || authLoading || accessChecking || accountBlocked || adminPortal) return
+    locationPermissionPromptedAtLaunch.current = true
+    // Android cannot display a runtime permission dialog from the installer.
+    // Ask on the first app launch, before sign-in, so every audience sees the
+    // system-owned foreground permission prompt without an app-made consent sheet.
+    void Location.getForegroundPermissionsAsync().then((permission) => {
+      if (permission.status === 'undetermined' && permission.canAskAgain) {
+        return Location.requestForegroundPermissionsAsync()
+      }
+      return undefined
+    }).catch((error) => console.warn('Initial foreground location permission request failed.', error))
+  }, [authLoading, accessChecking, accountBlocked, adminPortal])
+
+  useEffect(() => {
     const userId = session?.user.id
     if (!userId || isAdministratorSession(session) || authLoading || accessChecking || accountBlocked) return
     if (locationPromptedUser.current === userId) return
@@ -332,9 +348,9 @@ export default function App() {
     // second in-app consent sheet. If the user has already declined, do not
     // keep prompting at every launch; they can enable sharing from Profile.
     void Location.getForegroundPermissionsAsync().then((permission) => {
-      if (permission.granted || (permission.status === 'undetermined' && permission.canAskAgain)) {
-        void startLocationSharing()
-      }
+      // The first-launch effect above owns the initial prompt. Here we only
+      // start a granted sharing session; Profile remains the manual re-enable path.
+      if (permission.granted) void startLocationSharing()
     }).catch(() => undefined)
   }, [session, authLoading, accessChecking, accountBlocked, startLocationSharing])
   useEffect(() => {
@@ -948,7 +964,7 @@ Job description: ${job.description}` : '', '',
       <View style={s.header}>
         {accountPanel !== 'main' ? <Pressable onPress={() => setAccountPanel('main')} style={s.iconButton} accessibilityLabel="Back"><Ionicons name="arrow-back" size={20} color={C.ink} /></Pressable> : null}
         <Image source={require('./assets/icon.png')} style={s.brandMark} accessibilityLabel="MedRep Connect Pro logo" />
-        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.brandName} numberOfLines={1}>{headerTitle}</Text></View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={s.brandName} numberOfLines={1}>{headerTitle}</Text><Text style={s.brandSub} numberOfLines={1}>MedRep Connect Pro · {APP_VERSION_LABEL}</Text></View>
         {accountPanel === 'main' && tab === 'home' && <Pressable onPress={() => setSuggestOpen(true)} style={s.headerAction}><Ionicons name="add" size={19} color={C.brand} /><Text style={s.headerActionText}>Post vacancy</Text></Pressable>}
         {accountPanel === 'main' && <Pressable onPress={() => void openNotifications()} style={s.iconButton} accessibilityLabel="Notifications"><Ionicons name="notifications-outline" size={20} color={C.ink} /></Pressable>}
         {<Pressable disabled={refreshing || jobsLoading} onPress={() => void refreshCurrentView()} style={s.iconButton} accessibilityLabel="Refresh current screen">{refreshing || jobsLoading ? <ActivityIndicator size="small" color={C.brand} /> : <Ionicons name="refresh" size={20} color={C.ink} />}</Pressable>}

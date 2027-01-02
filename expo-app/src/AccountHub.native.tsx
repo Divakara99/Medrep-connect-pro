@@ -1,5 +1,6 @@
 import { Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { APP_VERSION_LABEL } from './appVersion'
 
 const navy = '#172554'
 const blue = '#1D4ED8'
@@ -32,6 +33,6 @@ export default function AccountHub({ name, email, photoUrl, subscribedUntil, onP
     <AccountRow icon="card-outline" title="Passes & pricing" detail="See active access and securely purchase a pass" onPress={onPlans}/>
     <AccountRow icon="shield-checkmark-outline" title="Privacy Policy" detail="Data use, applications, advertising and your choices" onPress={onPrivacy}/>
     <AccountRow icon="document-text-outline" title="Terms & Conditions" detail="App usage, vacancy responsibilities and disclaimers" onPress={onTerms}/>
-    <Pressable accessibilityRole="button" onPress={onSignOut} style={({ pressed }) => ({ alignSelf: 'flex-start', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: '#f0caca', backgroundColor: '#fff1f1', opacity: pressed ? 0.75 : 1 })}><Ionicons name="log-out-outline" size={17} color="#b42318"/><Text style={{ color: '#b42318', fontSize: 12, fontWeight: '800' }}>Sign out</Text></Pressable>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 2, paddingTop: 3 }}><Pressable accessibilityRole="button" onPress={onSignOut} style={({ pressed }) => ({ alignSelf: 'flex-start', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: '#f0caca', backgroundColor: '#fff1f1', opacity: pressed ? 0.75 : 1 })}><Ionicons name="log-out-outline" size={17} color="#b42318"/><Text style={{ color: '#b42318', fontSize: 12, fontWeight: '800' }}>Sign out</Text></Pressable><Text accessibilityLabel={`App version ${APP_VERSION_LABEL}`} style={{ color: muted, fontSize: 10, fontWeight: '700' }}>{APP_VERSION_LABEL}</Text></View>
   </ScrollView>
 }

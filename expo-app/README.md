@@ -1,6 +1,6 @@
 # MedRep Connect Pro — Expo client
 
-This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.3` / versionCode `32`.
+This is the Android replacement client (Expo + React Native + TypeScript). The existing website at the repository root remains a separate web build. Android package identity stays `in.medrepconnect.app`; Expo version is `1.1.4` / versionCode `33`. Android shows this version and build number in the app header and Account hub.
 
 ## Build an Android App Bundle (AAB)
 
