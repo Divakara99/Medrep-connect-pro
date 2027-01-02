@@ -1493,6 +1493,7 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
         <Card className="p-8 text-center text-sm text-slate-500">{requests.length === 0 ? 'No refund or support requests yet. Requests raised from AI Help appear here.' : `No ${statusFilter} tickets.`}</Card>
       ) : (
         visibleRequests.map((r) => {
+          const requestTitle = r.subject.replace(/expo app/gi, 'MedRep Pro app')
           const payment = r.paymentId ? getPayments().find((p) => p.id === r.paymentId) : undefined
           const busy = busyId === r.id
           return (
@@ -1500,7 +1501,7 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono text-xs text-slate-500">#{ticketNumber(r.id)}</span>
-                  <div className="font-semibold text-slate-900 truncate">{r.subject}</div>
+                  <div className="font-semibold text-slate-900 truncate">{requestTitle}</div>
                   {r.kind === 'refund' && <Badge color="red">Refund</Badge>}
                   {r.aiVerdict && <Badge color={VERDICT_COLOR[r.aiVerdict]}>{VERDICT_LABEL[r.aiVerdict]}</Badge>}
                   <Badge color={STATUS_COLOR[r.status]}>{r.status.replace('_', ' ')}</Badge>
@@ -1509,7 +1510,7 @@ function TicketsTab({ requests, error, onMutate }: { requests: SupportRequest[];
                   {requestName(r)} · {requestEmail(r)} · {String(r.details.phone ?? '—')} · {new Date(r.createdAt).toLocaleString('en-IN')}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {requestEmail(r) !== '—' && <a className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800" href={`mailto:${encodeURIComponent(requestEmail(r))}?subject=${encodeURIComponent(`Re: ${r.subject} [Ticket #${ticketNumber(r.id)}]`)}&body=${encodeURIComponent(`Hello ${requestName(r)},\n\nI am following up on your support ticket #${ticketNumber(r.id)}.\n\nTicket: ${r.subject}\nYour message: ${r.message}\nCurrent status: ${r.status.replace('_', ' ')}\n\nRegards,\nMedRep Connect Pro Support`)}`}>Email user</a>}
+                  {requestEmail(r) !== '—' && <a className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800" href={`mailto:${encodeURIComponent(requestEmail(r))}?subject=${encodeURIComponent(`Re: ${requestTitle} [Ticket #${ticketNumber(r.id)}]`)}&body=${encodeURIComponent(`Hello ${requestName(r)},\n\nI am following up on your support ticket #${ticketNumber(r.id)}, submitted in the MedRep Pro app.\n\nTicket: ${requestTitle}\nYour message: ${r.message}\nCurrent status: ${r.status.replace('_', ' ')}\n\nRegards,\nMedRep Pro Support`)}`}>Email user</a>}
                   {typeof r.details.phone === 'string' && r.details.phone.trim() && <a className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800" href={`tel:${r.details.phone.replace(/[^+\\d]/g, '')}`}>Call user</a>}
                 </div>
               </div>

@@ -148,13 +148,27 @@ Deno.serve(async (request: Request) => {
     const action = text(body.action)
     if (action === 'presence') {
       const cutoff = new Date(Date.now() - 90_000).toISOString()
-      const { error: cleanupError } = await context.admin.from('user_live_locations').delete().lt('last_seen_at', cutoff)
-      if (cleanupError) throw cleanupError
-      const { data, error: presenceError } = await context.admin.from('user_live_locations')
-        .select('user_id,latitude,longitude,accuracy_m,last_seen_at,location_updated_at')
-        .eq('sharing_enabled', true).gte('last_seen_at', cutoff).order('last_seen_at', { ascending: false })
-      if (presenceError) throw presenceError
-      return jsonResponse({ presence: data ?? [], refreshedAt: new Date().toISOString() })
+      const [presenceCleanup, locationCleanup] = await Promise.all([
+        context.admin.from('user_app_presence').delete().lt('last_seen_at', cutoff),
+        context.admin.from('user_live_locations').delete().lt('last_seen_at', cutoff),
+      ])
+      if (presenceCleanup.error) throw presenceCleanup.error
+      if (locationCleanup.error) throw locationCleanup.error
+      const { data: onlineUsers, error: onlineError } = await context.admin.from('user_app_presence')
+        .select('user_id,last_seen_at').eq('is_online', true).gte('last_seen_at', cutoff)
+        .order('last_seen_at', { ascending: false })
+      if (onlineError) throw onlineError
+      const onlineIds = (onlineUsers ?? []).map((row: { user_id: string }) => row.user_id)
+      let locations: any[] = []
+      if (onlineIds.length) {
+        const { data, error: locationError } = await context.admin.from('user_live_locations')
+          .select('user_id,latitude,longitude,accuracy_m,last_seen_at,location_updated_at')
+          .eq('sharing_enabled', true).gte('last_seen_at', cutoff).in('user_id', onlineIds)
+          .order('last_seen_at', { ascending: false })
+        if (locationError) throw locationError
+        locations = data ?? []
+      }
+      return jsonResponse({ onlineUsers: onlineUsers ?? [], locations, refreshedAt: new Date().toISOString() })
     }
     if (action !== 'overview' && action !== 'users') return jsonResponse({ error: 'Unsupported admin console action.' }, 400)
 

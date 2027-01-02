@@ -350,6 +350,31 @@ export default function App() {
     return () => subscription.remove()
   }, [locationSharing, session?.user.id, startLocationSharing])
 
+  // Online presence is separate from location sharing. A signed-in job seeker
+  // gets a 30-second foreground heartbeat whether or not they grant GPS access.
+  // Going to background or signing out marks the row offline immediately.
+  useEffect(() => {
+    const userId = session?.user.id
+    if (!userId || isAdministratorSession(session) || authLoading || accessChecking || accountBlocked) return
+    const writePresence = (isOnline: boolean) => {
+      void supabase.from('user_app_presence').upsert({
+        user_id: userId, is_online: isOnline, last_seen_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' }).then(({ error }) => {
+        if (error) console.warn('App presence heartbeat failed.', error)
+      })
+    }
+    writePresence(AppState.currentState === 'active')
+    const heartbeat = setInterval(() => {
+      if (AppState.currentState === 'active') writePresence(true)
+    }, 30_000)
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => writePresence(nextState === 'active'))
+    return () => {
+      clearInterval(heartbeat)
+      appStateSubscription.remove()
+      writePresence(false)
+    }
+  }, [session?.user.id, session?.user.app_metadata?.role, session?.user.app_metadata?.is_admin, authLoading, accessChecking, accountBlocked])
+
   const verifyAccountAccess = useCallback(async (nextSession: Session | null) => {
     if (!nextSession || nextSession.user.app_metadata?.role === 'admin') {
       setAccessChecking(false)
@@ -770,7 +795,7 @@ export default function App() {
     const { error } = await supabase.rpc('create_support_request', {
       p_kind: 'support', p_subject: subject.trim().slice(0,160),
       p_message: message.trim().slice(0,4000), p_reason_code: null, p_payment_id: null,
-      p_details: { category, name: profile.full_name || auth.user.user_metadata?.name || '', accountEmail: auth.user.email ?? '', phone: profile.phone ?? '', city: profile.city ?? '', client: 'expo' },
+      p_details: { category, name: profile.full_name || auth.user.user_metadata?.name || '', accountEmail: auth.user.email ?? '', phone: profile.phone ?? '', city: profile.city ?? '', client: 'MedRep Connect Pro' },
     })
     if (error) { Alert.alert('Ticket submission failed', error.message); return false }
     await openRequests()

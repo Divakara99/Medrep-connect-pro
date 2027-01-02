@@ -23,7 +23,7 @@ assert.match(app, /if \(!permission\.granted\) return/, 'denying the OS permissi
 assert.match(app, /onStopLocationSharing: \(\) => \{ void stopLocationSharing\(\) \}/, 'users can stop location sharing in their profile')
 assert.match(admin, /action: 'presence'/, 'admin dashboard polls the protected live-presence endpoint')
 assert.match(admin, /setInterval\(\(\) => \{ void refreshLiveLocations\(\) \}, 15_000\)/, 'live presence refreshes while the admin Overview or Users view is open')
-assert.match(admin, /Online live users/, 'admin overview shows the number of opt-in online users')
+assert.match(admin, /Users online now[\s\S]*Object\.keys\(onlinePresence\)\.length/, 'admin overview shows foreground app sessions independently of location opt-in')
 assert.match(admin, /Sharing location /, 'the admin user list shows current coordinates only while shared')
 assert.match(privacy, /Live location is optional[\s\S]*90 seconds/, 'the app privacy policy discloses opt-in and location retention')
 assert.match(privacy, /Location sharing is foreground-only/, 'the app privacy policy discloses foreground-only sharing')
