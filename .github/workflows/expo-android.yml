@@ -2,6 +2,13 @@ name: Expo Android
 
 on:
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: Artifact to build
+        type: choice
+        options: [both, apk, aab]
+        default: both
+        required: true
   pull_request:
     paths:
       - 'expo-app/**'
@@ -17,6 +24,7 @@ permissions:
 
 jobs:
   android-sideload:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'aab' }}
     name: Expo Android sideload APK
     runs-on: ubuntu-latest
     env:
@@ -67,8 +75,19 @@ jobs:
       - name: Assemble self-contained Android APK
         working-directory: expo-app/android
         run: |
+          set +e
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/apk-gradle.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -iE "what went wrong|caused by|error:|Execution failed for task|Keystore|A problem occurred|SDK location" -A 4 "$RUNNER_TEMP/apk-gradle.log" | head -45 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$(printf '%s' "$line" | cut -c1-500)"
+            done
+            tail -18 "$RUNNER_TEMP/apk-gradle.log" | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$(printf '%s' "$line" | cut -c1-500)"
+            done
+            exit "$status"
+          fi
           test -s app/build/outputs/apk/release/app-release.apk
           unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'assets/index.android.bundle'
       - name: Upload installable APK
@@ -79,6 +98,7 @@ jobs:
           retention-days: 30
 
   android-app-bundle:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'apk' }}
     name: Expo Android App Bundle (AAB)
     runs-on: ubuntu-latest
     env:
