@@ -11,6 +11,7 @@ import { generateVacancyDescriptionDraft, findConfidentialContact } from '../src
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
 const mobileAdmin = await read('expo-app/AdminPortal.native.tsx')
+const expoApp = await read('expo-app/App.tsx')
 const vacancyCategories = await read('src/data/vacancyCategories.ts')
 const mobileAdminFunction = await read('supabase/functions/admin-mobile-console/index.ts')
 assert.match(mobileAdmin, /height: 48[\s\S]*minHeight: 48[\s\S]*alignItems: 'center'/, 'mobile admin tabs stay compact instead of stretching vertically')
@@ -24,6 +25,9 @@ assert.match(mobileAdmin, /setSelectedUser\(user\)/, 'user cards open compact us
 assert.match(mobileAdmin, /'Settings'[\s\S]*'Profile'/, 'admin navigation includes Settings and Profile')
 assert.match(mobileAdmin, /function userExperienceDetails[\s\S]*companyName', 'company_name', 'company', 'employer'/, 'user work-history fields accept common profile storage shapes')
 assert.match(vacancyCategories, /\| 'Other'/, 'vacancy category choices include the clearly named Other option')
+assert.match(expoApp, /if \(isAdministratorSession\(data\.session\)\) setAdminPortal\(true\)/, 'a persisted admin session restores directly into the admin portal after app relaunch')
+assert.match(expoApp, /isAdministratorSession\(nextSession\) && !skipAdminAutoRoute\.current/, 'admin session refreshes keep the app routed to the admin portal')
+assert.match(expoApp, /skipAdminAutoRoute\.current = authMode === 'signin'/, 'main sign-in can hand admin credentials to the portal MFA flow without racing auto-route')
 assert.match(mobileAdmin, /getReadableError\(cause, 'Admin dashboard could not be refreshed\.'/, 'mobile admin surfaces server-provided Edge Function error details')
 assert.match(mobileAdminFunction, /function requireAdmin[\s\S]*admin_mfa_required[\s\S]*signedAal2/, 'admin console data is gated by admin role and configured MFA')
 assert.match(mobileAdminFunction, /action !== 'overview' && action !== 'users'/, 'the admin service accepts only explicit dashboard actions')

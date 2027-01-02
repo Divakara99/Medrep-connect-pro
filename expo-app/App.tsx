@@ -39,6 +39,11 @@ type Plan = { id: string; title: string; days: number; amount_paise: number; tag
 type AuthMode = 'signin' | 'signup' | 'reset'
 type ProfileField = 'full_name' | 'phone' | 'city' | 'state' | 'address' | 'dob' | 'gender' | 'languages' | 'skills' | 'preferredRoles' | 'preferredHq' | 'ctc' | 'noticePeriod' | 'bio'
 
+function isAdministratorSession(session: Session | null): boolean {
+  const metadata = session?.user.app_metadata
+  return metadata?.role === 'admin' || metadata?.is_admin === true || metadata?.is_admin === 'true'
+}
+
 const C = {
   ink: '#172554', muted: '#64748b', brand: '#1748dc', brandDeep: '#1033a8',
   pale: '#edf3ff', line: '#e2e8f0', canvas: '#f4f7fb', white: '#ffffff',
@@ -208,6 +213,7 @@ export default function App() {
   const accountBlockedRef = useRef(false)
   const [authMode, setAuthMode] = useState<AuthMode>('signin')
   const [adminPortal, setAdminPortal] = useState(false)
+  const skipAdminAutoRoute = useRef(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -288,12 +294,18 @@ export default function App() {
   useEffect(() => {
     let mounted = true
     void supabase.auth.getSession().then(({ data }) => {
-      if (mounted) { setSession(data.session); setAuthLoading(false); void verifyAccountAccess(data.session) }
+      if (mounted) {
+        setSession(data.session)
+        if (isAdministratorSession(data.session)) setAdminPortal(true)
+        setAuthLoading(false)
+        void verifyAccountAccess(data.session)
+      }
     })
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (mounted) {
         if (!nextSession && accountBlockedRef.current) { setAuthLoading(false); return }
         setSession(nextSession); setAuthLoading(false)
+        if (isAdministratorSession(nextSession) && !skipAdminAutoRoute.current) setAdminPortal(true)
         if (nextSession) void verifyAccountAccess(nextSession)
         else setAccessChecking(false)
       }
@@ -401,6 +413,9 @@ export default function App() {
   }
 
   async function submitAuth() {
+    // The main login form hands admin credentials off to the dedicated portal,
+    // which performs its own MFA flow. Do not auto-route this transient session.
+    skipAdminAutoRoute.current = authMode === 'signin'
     setAuthBusy(true); setAuthError('')
     try {
       if (authMode === 'reset') {
@@ -412,8 +427,7 @@ export default function App() {
           ? await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password })
           : await supabase.auth.signUp({ email: email.trim().toLowerCase(), password, options: { data: { name: fullName.trim() } } })
         if (result.error) throw result.error
-        const role = result.data.user?.app_metadata?.role
-        if (authMode === 'signin' && (role === 'admin' || result.data.user?.app_metadata?.is_admin === true)) {
+        if (authMode === 'signin' && isAdministratorSession(result.data.session)) {
           await supabase.auth.signOut()
           setAdminPortal(true)
           return
@@ -421,7 +435,7 @@ export default function App() {
         if (authMode === 'signup' && !result.data.session) setAuthError('Check your email to confirm your account, then sign in.')
       }
     } catch (error) { setAuthError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.') }
-    finally { setAuthBusy(false) }
+    finally { skipAdminAutoRoute.current = false; setAuthBusy(false) }
   }
 
   async function pickProfilePhoto() {
